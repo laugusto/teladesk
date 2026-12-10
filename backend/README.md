@@ -8,7 +8,7 @@ na raiz do repositório (GitHub Pages).
 
 - Cadastro com senha (bcrypt) + verificação de e-mail por código de 6 dígitos
   (válido por 10 minutos, no máximo 5 tentativas; só o hash do código é guardado).
-- Login com sessão opaca (token aleatório, só o hash é guardado, expira em 7 dias).
+- Login com sessão opaca (token aleatório, só o hash é guardado, expira em 1 dia (24 horas)).
 - `GET /health` para o health check do Coolify.
 
 ## Arquivos

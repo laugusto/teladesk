@@ -77,7 +77,7 @@ const sendCodeLimiter = rateLimit({
 
 const CODE_TTL_MINUTES = 10;
 const CODE_MAX_ATTEMPTS = 5;
-const SESSION_TTL_DAYS = 7;
+const SESSION_TTL_DAYS = 1; // Sessões duram 1 dia (24h).
 const BCRYPT_ROUNDS = 12;
 
 // Segredo usado como chave HMAC para os hashes de código e de token.

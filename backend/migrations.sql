@@ -43,3 +43,10 @@ CREATE INDEX IF NOT EXISTS idx_sessions_token_hash
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id
   ON sessions (user_id);
+
+-- Sessões existentes (criadas com TTL de 7 dias) passam a expirar em no
+-- máximo 1 dia a partir de agora (mudança de TTL 7d -> 1d, dez/2026).
+-- Idempotente: roda a cada inicialização via migrate.js.
+UPDATE sessions
+  SET expires_at = LEAST(expires_at, now() + interval '1 day')
+  WHERE expires_at > now() + interval '1 day';

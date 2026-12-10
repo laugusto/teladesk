@@ -31,13 +31,30 @@ const ALLOWED_ORIGINS = (process.env.CORS_ORIGIN || 'https://laugusto.github.io'
   .map((o) => o.trim())
   .filter(Boolean);
 
+// O TelaDesk também roda dentro do espaço da Muse: lá a página fica num
+// iframe isolado, cuja origem é "null" (origem opaca) ou um endereço
+// *.muse.ai. Sem liberar essas origens, o navegador bloqueia todas as
+// chamadas de autenticação vindas do espaço (foi o erro "Não foi possível
+// conectar ao servidor de autenticação" ao acessar pelo espaço).
+// A autenticação usa token Bearer (sem cookies), então liberar a origem
+// opaca e o domínio da Muse não expõe sessões de outros sites.
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // sem Origin: curl, health check interno etc.
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (origin === 'null') return true; // iframe isolado (sandbox) do espaço
+  try {
+    const host = new URL(origin).hostname;
+    if (host === 'muse.ai' || host.endsWith('.muse.ai')) return true;
+  } catch (e) { /* origem malformada: cai para a lista explícita */ }
+  return false;
+}
+
 app.use(helmet());
 app.use(express.json({ limit: '100kb' }));
 app.use(
   cors({
     origin(origin, cb) {
-      // Permite requisições sem Origin (ex.: curl, health check interno).
-      if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+      if (isAllowedOrigin(origin)) return cb(null, true);
       return cb(new Error('Origem não permitida pelo CORS'));
     },
   }),

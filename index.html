@@ -48,10 +48,10 @@
       }
       button{ font-family:inherit; cursor:pointer; }
       input{ font-family:inherit; }
-      .app{ max-width:1180px; margin:0 auto; padding:12px 14px 20px; }
+      .app{ max-width:1180px; margin:0 auto; padding:10px 14px 16px; }
 
       /* ---------- top bar ---------- */
-      .topbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+      .topbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
       .brand{ display:flex; align-items:center; gap:10px; min-width:0; }
       .brand-mark{
         width:42px; height:42px; flex:0 0 42px; border-radius:11px; overflow:hidden;
@@ -76,32 +76,32 @@
 
       /* ---------- home ---------- */
       .hero-art{
-        margin:0 0 12px; border-radius:16px; overflow:hidden; padding:2px;
+        margin:0 0 8px; border-radius:16px; overflow:hidden; padding:2px;
         background:linear-gradient(120deg, var(--blue), var(--violet) 55%, var(--orange));
         box-shadow:0 10px 24px rgba(76,29,180,.24);
       }
       .hero-art img{
-        display:block; width:100%; aspect-ratio:21/6; object-fit:cover; object-position:center 24%;
+        display:block; width:100%; aspect-ratio:21/3.6; object-fit:cover; object-position:center 28%;
         border-radius:14px;
       }
       @media (max-width:760px){
-        .hero-art img{ aspect-ratio:16/7; object-position:center 18%; }
+        .hero-art img{ aspect-ratio:16/4.2; object-position:center 22%; }
       }
-      .intro{ max-width:720px; margin:2px 0 12px; }
-      .intro h2{ font-size:clamp(24px, 4vw, 32px); line-height:1.1; letter-spacing:-.03em; margin:0 0 6px; font-weight:800; }
+      .intro{ max-width:720px; margin:0 0 8px; }
+      .intro h2{ font-size:clamp(22px, 3.6vw, 28px); line-height:1.08; letter-spacing:-.03em; margin:0 0 4px; font-weight:800; }
       .intro h2 em{
         font-style:normal;
         background:linear-gradient(92deg, var(--violet), var(--orange));
         -webkit-background-clip:text; background-clip:text;
         -webkit-text-fill-color:transparent; color:transparent;
       }
-      .intro p{ margin:0; color:var(--muted); font-size:15px; font-weight:600; line-height:1.45; }
+      .intro p{ margin:0; color:var(--muted); font-size:14.5px; font-weight:600; line-height:1.35; }
 
-      .actions{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+      .actions{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
       @media (max-width:760px){ .actions{ grid-template-columns:1fr; } }
       .card{
         background:var(--surface); border:1px solid var(--line); border-radius:14px;
-        padding:16px; display:flex; flex-direction:column; gap:10px;
+        padding:12px 14px; display:flex; flex-direction:column; gap:8px;
       }
       .card-head{ display:flex; gap:12px; align-items:flex-start; }
       .card-icon{
@@ -162,9 +162,9 @@
       .error-box.show{ display:block; }
 
       /* ---------- how it works ---------- */
-      .how{ margin-top:14px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px; }
-      .how h3{ margin:0 0 10px; font-size:15px; font-weight:800; }
-      .steps{ display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+      .how{ margin-top:10px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
+      .how h3{ margin:0 0 8px; font-size:15px; font-weight:800; }
+      .steps{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
       @media (max-width:760px){ .steps{ grid-template-columns:1fr; } }
       .step{ display:flex; gap:12px; align-items:flex-start; }
       .step-num{
@@ -174,7 +174,7 @@
       }
       .step strong{ display:block; font-size:14.5px; }
       .step span{ font-size:13.5px; color:var(--muted); font-weight:600; }
-      .privacy-note{ margin:12px 0 0; padding-top:10px; border-top:1px solid var(--line); font-size:13px; color:var(--muted); font-weight:600; display:flex; gap:10px; align-items:flex-start; }
+      .privacy-note{ margin:8px 0 0; padding-top:8px; border-top:1px solid var(--line); font-size:13px; color:var(--muted); font-weight:600; display:flex; gap:10px; align-items:flex-start; }
       .privacy-note svg{ width:18px; height:18px; flex:0 0 18px; margin-top:1px; color:var(--accent); }
 
       /* ---------- session ---------- */
@@ -392,11 +392,22 @@
 
       /* ---------- use in browser (primary, no install) ---------- */
       .browser-cta{
-        display:flex; gap:12px; align-items:center; flex-wrap:wrap;
+        display:flex; gap:10px; align-items:center; flex-wrap:wrap;
         background:var(--surface); border:2px solid var(--violet); border-radius:14px;
-        padding:12px 14px; margin:0 0 12px;
+        padding:10px 12px; margin:0 0 10px;
         box-shadow:0 8px 20px rgba(76,29,180,.16);
       }
+      /* Post-login screens use the same card size as the initial (auth) screen:
+         same 1060px container width as #view-auth, and cards with the same
+         padding and corner radius as .auth-card (18px / 16px). */
+      #appMain{ max-width:1060px; margin:0 auto; }
+      #view-home .card, #view-home .how{ border-radius:16px; padding:18px; }
+      #view-home .browser-cta{ border-radius:16px; }
+      #view-session .stage-wrap, #view-session .side{ border-radius:16px; }
+      /* Compact vertical rhythm only after login (home view) */
+      #view-home .browser-cta{ padding:8px 12px; margin-bottom:8px; }
+      #view-home .browser-cta-copy h3{ font-size:15px; margin-bottom:2px; }
+      #view-home .browser-cta-copy p{ font-size:13px; line-height:1.35; }
       .browser-cta-icon{
         width:42px; height:42px; flex:0 0 42px; border-radius:11px; display:grid; place-items:center;
         background:var(--grad-warm); color:#fff; box-shadow:0 6px 14px rgba(249,115,22,.28);

@@ -1,0 +1,71 @@
+// Envio do código de verificação por e-mail (Gmail SMTP).
+//
+// Credenciais lidas SOMENTE de variáveis de ambiente:
+//   GMAIL_USER          — e-mail remetente (ex.: leandro.ads@gmail.com)
+//   GMAIL_APP_PASSWORD  — senha de app do Gmail (16 caracteres, gerada em
+//                         myaccount.google.com > Segurança > Senhas de app)
+// Nunca colocar credencial neste arquivo.
+//
+// Fallback de desenvolvimento: se as variáveis não estiverem definidas, o
+// código é registrado no LOG DO SERVIDOR e a função devolve
+// { configured: false }. O código NUNCA é devolvido na resposta HTTP.
+const nodemailer = require('nodemailer');
+
+function isConfigured() {
+  return Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
+}
+
+let transporter = null;
+
+function getTransporter() {
+  if (!isConfigured()) return null;
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user: process.env.GMAIL_USER,
+        pass: process.env.GMAIL_APP_PASSWORD,
+      },
+    });
+  }
+  return transporter;
+}
+
+/**
+ * Envia o código de verificação de 6 dígitos para o e-mail informado.
+ * @returns {Promise<{configured: boolean, sent?: boolean, error?: string}>}
+ */
+async function sendVerificationCode(email, code) {
+  if (!isConfigured()) {
+    // Modo fallback de desenvolvimento: só no log do servidor.
+    console.log(
+      `[mailer] E-mail NÃO configurado (GMAIL_USER/GMAIL_APP_PASSWORD ausentes). ` +
+      `Código de verificação para ${email}: ${code} (válido por 10 minutos)`,
+    );
+    return { configured: false, sent: false };
+  }
+
+  try {
+    await getTransporter().sendMail({
+      from: `"TelaDesk" <${process.env.GMAIL_USER}>`,
+      to: email,
+      subject: 'TelaDesk — seu código de verificação',
+      text:
+        `Olá!\n\nSeu código de verificação do TelaDesk é: ${code}\n\n` +
+        `Ele expira em 10 minutos. Se você não pediu este código, ignore este e-mail.\n\n` +
+        `— Equipe TelaDesk`,
+      html:
+        `<p>Olá!</p>` +
+        `<p>Seu código de verificação do TelaDesk é:</p>` +
+        `<p style="font-size: 28px; font-weight: bold; letter-spacing: 6px;">${code}</p>` +
+        `<p>Ele expira em 10 minutos. Se você não pediu este código, ignore este e-mail.</p>` +
+        `<p>— Equipe TelaDesk</p>`,
+    });
+    return { configured: true, sent: true };
+  } catch (err) {
+    console.error('[mailer] falha ao enviar e-mail:', err.message);
+    return { configured: true, sent: false, error: 'Falha ao enviar o e-mail. Tente novamente.' };
+  }
+}
+
+module.exports = { sendVerificationCode, isConfigured };

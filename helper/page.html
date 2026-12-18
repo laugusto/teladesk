@@ -1,0 +1,1606 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>TelaDesk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet" />
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+
+      :root{
+        --bg:#eef3f4; --surface:#ffffff; --surface-2:#e3ebec; --stage:#0a151d;
+        --ink:#10222e; --muted:#5a7180; --line:#cfdddf;
+        --accent:#0b7a67; --accent-strong:#075e4f; --accent-soft:#d9efe9;
+        --amber:#b7791f; --amber-soft:#fbf0d3;
+        --red:#c0392b; --red-soft:#fbe7e3;
+        --mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+        --sans:"Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+        --radius:18px;
+      }
+      @media (prefers-color-scheme: dark){
+        :root{
+          --bg:#0a141c; --surface:#12222f; --surface-2:#182c3d; --stage:#050b10;
+          --ink:#e9f2f4; --muted:#93aab6; --line:#24404f;
+          --accent:#2fbf9f; --accent-strong:#5fd8bc; --accent-soft:#123a33;
+          --amber:#e3b341; --amber-soft:#3a2f14;
+          --red:#ff7a6b; --red-soft:#3d1d18;
+        }
+      }
+      *{ box-sizing:border-box; }
+      html,body{ margin:0; padding:0; }
+      body{
+        font-family:var(--sans); background:var(--bg); color:var(--ink);
+        -webkit-font-smoothing:antialiased; line-height:1.5;
+      }
+      button{ font-family:inherit; cursor:pointer; }
+      input{ font-family:inherit; }
+      .app{ max-width:1180px; margin:0 auto; padding:20px 18px 40px; }
+
+      /* ---------- top bar ---------- */
+      .topbar{ display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:22px; }
+      .brand{ display:flex; align-items:center; gap:12px; min-width:0; }
+      .brand-mark{
+        width:44px; height:44px; flex:0 0 44px; border-radius:12px;
+        background:var(--accent); color:#fff; display:grid; place-items:center;
+      }
+      .brand-mark svg{ width:26px; height:26px; }
+      .brand h1{ font-size:22px; margin:0; letter-spacing:-.02em; font-weight:800; line-height:1.1; }
+      .brand p{ margin:2px 0 0; font-size:13px; color:var(--muted); font-weight:600; }
+      .status-pill{
+        display:inline-flex; align-items:center; gap:8px; padding:9px 14px;
+        border:1px solid var(--line); border-radius:999px; background:var(--surface);
+        font-size:13px; font-weight:700;
+      }
+      .status-dot{ width:9px; height:9px; border-radius:50%; background:var(--muted); flex:0 0 9px; }
+      .status-pill.live .status-dot{ background:var(--accent); box-shadow:0 0 0 4px var(--accent-soft); }
+      .status-pill.waiting .status-dot{ background:var(--amber); box-shadow:0 0 0 4px var(--amber-soft); }
+
+      /* ---------- home ---------- */
+      .intro{ max-width:720px; margin:6px 0 22px; }
+      .intro h2{ font-size:clamp(28px, 5vw, 42px); line-height:1.08; letter-spacing:-.03em; margin:0 0 10px; font-weight:800; }
+      .intro h2 em{ font-style:normal; color:var(--accent); }
+      .intro p{ margin:0; color:var(--muted); font-size:16px; font-weight:600; }
+
+      .actions{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+      @media (max-width:760px){ .actions{ grid-template-columns:1fr; } }
+      .card{
+        background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+        padding:22px; display:flex; flex-direction:column; gap:14px;
+      }
+      .card-head{ display:flex; gap:14px; align-items:flex-start; }
+      .card-icon{
+        width:48px; height:48px; flex:0 0 48px; border-radius:14px; display:grid; place-items:center;
+        background:var(--accent-soft); color:var(--accent-strong);
+      }
+      .card-icon svg{ width:26px; height:26px; }
+      .card h3{ margin:0; font-size:19px; font-weight:800; letter-spacing:-.01em; }
+      .card .desc{ margin:3px 0 0; color:var(--muted); font-size:14px; font-weight:600; }
+
+      label.field{ display:block; font-size:12.5px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
+      .text-input{
+        width:100%; padding:12px 14px; border-radius:12px; border:1.5px solid var(--line);
+        background:var(--bg); color:var(--ink); font-size:15px; font-weight:600; min-height:48px;
+      }
+      .text-input:focus{ outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent); }
+      .code-input{
+        font-family:var(--mono); font-size:24px; font-weight:700; letter-spacing:.22em;
+        text-transform:uppercase; text-align:center; padding:14px 10px;
+      }
+      .code-input::placeholder{ letter-spacing:.22em; color:var(--muted); opacity:.55; }
+
+      .toggle-row{ display:flex; gap:8px; flex-wrap:wrap; }
+      .toggle{
+        display:inline-flex; align-items:center; gap:8px; padding:10px 14px; min-height:44px;
+        border-radius:999px; border:1.5px solid var(--line); background:var(--surface);
+        color:var(--ink); font-size:13.5px; font-weight:700;
+      }
+      .toggle .t-dot{ width:10px; height:10px; border-radius:50%; background:var(--line); flex:0 0 10px; }
+      .toggle[aria-pressed="true"]{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent-strong); }
+      .toggle[aria-pressed="true"] .t-dot{ background:var(--accent); }
+
+      .btn{
+        display:inline-flex; align-items:center; justify-content:center; gap:9px;
+        border-radius:13px; border:1.5px solid transparent; padding:13px 20px; min-height:50px;
+        font-size:15.5px; font-weight:800; text-decoration:none; transition:transform .08s ease, background .15s ease;
+      }
+      .btn:active{ transform:scale(.985); }
+      .btn svg{ width:19px; height:19px; flex:0 0 19px; }
+      .btn-primary{ background:var(--accent); color:#fff; }
+      .btn-primary:hover{ background:var(--accent-strong); }
+      @media (prefers-color-scheme: dark){ .btn-primary{ color:#06231c; } .btn-primary:hover{ color:#06231c; } }
+      .btn-ghost{ background:var(--surface); border-color:var(--line); color:var(--ink); }
+      .btn-ghost:hover{ background:var(--surface-2); }
+      .btn-danger{ background:var(--red); color:#fff; }
+      .btn[disabled]{ opacity:.5; cursor:not-allowed; }
+      .btn-block{ width:100%; }
+
+      .hint{ font-size:13px; color:var(--muted); font-weight:600; margin:0; }
+      .error-box{
+        display:none; background:var(--red-soft); color:var(--red); border-radius:12px;
+        padding:12px 14px; font-size:14px; font-weight:700;
+      }
+      .error-box.show{ display:block; }
+
+      /* ---------- how it works ---------- */
+      .how{ margin-top:26px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:22px; }
+      .how h3{ margin:0 0 16px; font-size:16px; font-weight:800; }
+      .steps{ display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
+      @media (max-width:760px){ .steps{ grid-template-columns:1fr; } }
+      .step{ display:flex; gap:12px; align-items:flex-start; }
+      .step-num{
+        width:34px; height:34px; flex:0 0 34px; border-radius:50%; display:grid; place-items:center;
+        background:var(--stage); color:#fff; font-family:var(--mono); font-size:14px; font-weight:700;
+      }
+      @media (prefers-color-scheme: dark){ .step-num{ background:var(--surface-2); color:var(--ink); } }
+      .step strong{ display:block; font-size:14.5px; }
+      .step span{ font-size:13.5px; color:var(--muted); font-weight:600; }
+      .privacy-note{ margin:18px 0 0; padding-top:16px; border-top:1px solid var(--line); font-size:13.5px; color:var(--muted); font-weight:600; display:flex; gap:10px; align-items:flex-start; }
+      .privacy-note svg{ width:18px; height:18px; flex:0 0 18px; margin-top:1px; color:var(--accent); }
+
+      /* ---------- session ---------- */
+      #view-session{ display:none; }
+      #view-session.show{ display:block; }
+      #view-home.hide{ display:none; }
+      .session-bar{
+        display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px;
+      }
+      .code-chip{
+        display:inline-flex; align-items:center; gap:10px; background:var(--surface);
+        border:1px solid var(--line); border-radius:13px; padding:8px 8px 8px 16px; min-height:50px;
+      }
+      .code-chip .lbl{ font-size:11.5px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+      .code-chip .val{ font-family:var(--mono); font-size:19px; font-weight:700; letter-spacing:.14em; }
+      .chip-btn{
+        display:inline-flex; align-items:center; gap:6px; border:none; border-radius:9px;
+        background:var(--accent-soft); color:var(--accent-strong); font-weight:800; font-size:13px;
+        padding:9px 13px; min-height:38px;
+      }
+      .chip-btn svg{ width:15px; height:15px; }
+      .meta-chip{
+        display:inline-flex; align-items:center; gap:7px; background:var(--surface); border:1px solid var(--line);
+        border-radius:999px; padding:9px 14px; font-size:13px; font-weight:700; color:var(--muted); min-height:40px;
+      }
+      .meta-chip strong{ color:var(--ink); font-family:var(--mono); font-weight:700; }
+      .spacer{ flex:1; }
+
+      .session-grid{ display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; align-items:start; }
+      @media (max-width:900px){ .session-grid{ grid-template-columns:1fr; } }
+
+      .stage-wrap{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
+      .stage{
+        position:relative; background:var(--stage); aspect-ratio:16/9; width:100%;
+        display:grid; place-items:center;
+      }
+      .stage video{ width:100%; height:100%; object-fit:contain; display:block; background:#000; }
+      .stage-placeholder{
+        position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+        gap:12px; text-align:center; padding:24px; color:#cfe0e6;
+      }
+      .stage-placeholder svg{ width:52px; height:52px; opacity:.65; }
+      .stage-placeholder strong{ font-size:17px; }
+      .stage-placeholder span{ font-size:14px; color:#8fa9b5; font-weight:600; max-width:420px; }
+      .pulse{ animation:pulse 1.6s ease-in-out infinite; }
+      @keyframes pulse{ 0%,100%{ opacity:.45; } 50%{ opacity:1; } }
+      @media (prefers-reduced-motion: reduce){ .pulse{ animation:none; } }
+      .live-badge{
+        position:absolute; top:12px; left:12px; display:none; align-items:center; gap:7px;
+        background:rgba(6,20,16,.82); color:#7ce8cb; font-size:12px; font-weight:800; letter-spacing:.06em;
+        padding:7px 12px; border-radius:999px; text-transform:uppercase;
+      }
+      .live-badge.show{ display:inline-flex; }
+      .live-badge .status-dot{ background:#2fbf9f; }
+      .role-badge{
+        position:absolute; top:12px; right:12px; background:rgba(6,20,16,.82); color:#cfe0e6;
+        font-size:12px; font-weight:800; padding:7px 12px; border-radius:999px;
+      }
+
+      .controls{
+        display:flex; gap:9px; flex-wrap:wrap; padding:14px; align-items:center;
+      }
+      .ctl{
+        display:inline-flex; align-items:center; gap:8px; padding:11px 16px; min-height:48px;
+        border-radius:12px; border:1.5px solid var(--line); background:var(--surface);
+        color:var(--ink); font-size:14px; font-weight:800;
+      }
+      .ctl svg{ width:18px; height:18px; }
+      .ctl:hover{ background:var(--surface-2); }
+      .ctl.off{ background:var(--red-soft); border-color:var(--red); color:var(--red); }
+      .ctl.danger{ background:var(--red); border-color:var(--red); color:#fff; margin-left:auto; }
+      .ctl.danger:hover{ background:var(--red); filter:brightness(1.08); }
+
+      /* chat / side */
+      .side{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); display:flex; flex-direction:column; overflow:hidden; }
+      .side h3{ margin:0; padding:16px 18px 10px; font-size:15px; font-weight:800; display:flex; align-items:center; gap:9px; }
+      .side h3 svg{ width:18px; height:18px; color:var(--accent); }
+      .side h3 .count{ margin-left:auto; font-size:12px; color:var(--muted); font-weight:700; }
+      .chat-log{
+        padding:6px 18px 12px; overflow-y:auto; height:300px; display:flex; flex-direction:column; gap:9px;
+      }
+      @media (max-width:900px){ .chat-log{ height:220px; } }
+      .msg{ max-width:88%; padding:9px 12px; border-radius:13px; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+      .msg .who{ display:block; font-size:11px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; opacity:.75; margin-bottom:2px; }
+      .msg.me{ align-self:flex-end; background:var(--accent); color:#fff; border-bottom-right-radius:4px; }
+      @media (prefers-color-scheme: dark){ .msg.me{ color:#06231c; } }
+      .msg.them{ align-self:flex-start; background:var(--surface-2); border-bottom-left-radius:4px; }
+      .msg.sys{ align-self:center; background:transparent; color:var(--muted); font-size:12.5px; text-align:center; padding:2px 8px; }
+      .chat-empty{ color:var(--muted); font-size:13.5px; font-weight:600; text-align:center; padding:18px 8px; }
+      .chat-form{ display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
+      .chat-form input{
+        flex:1; min-width:0; padding:11px 13px; border-radius:11px; border:1.5px solid var(--line);
+        background:var(--bg); color:var(--ink); font-size:14.5px; font-weight:600; min-height:46px;
+      }
+      .chat-form input:focus{ outline:2px solid var(--accent); outline-offset:1px; }
+      .chat-send{
+        flex:0 0 auto; width:46px; height:46px; border:none; border-radius:11px; background:var(--accent);
+        color:#fff; display:grid; place-items:center;
+      }
+      @media (prefers-color-scheme: dark){ .chat-send{ color:#06231c; } }
+      .chat-send svg{ width:19px; height:19px; }
+      .chat-send[disabled]{ opacity:.45; }
+
+      /* ---------- auth gate ---------- */
+      #view-auth{ max-width:520px; margin:8px auto 0; }
+      #view-auth.hide{ display:none; }
+      #appMain{ display:none; }
+      #appMain.show{ display:block; }
+      .auth-card{ background:var(--surface); border:1px solid var(--line); border-radius:22px; padding:26px 24px; }
+      .auth-card h2{ margin:0 0 6px; font-size:24px; font-weight:800; letter-spacing:-.02em; }
+      .auth-card .sub{ margin:0 0 20px; color:var(--muted); font-size:14.5px; font-weight:600; }
+      .auth-steps{ display:flex; gap:8px; margin-bottom:22px; }
+      .auth-step{ flex:1; display:flex; flex-direction:column; gap:6px; font-size:11.5px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; color:var(--muted); }
+      .auth-step::before{ content:""; height:5px; border-radius:99px; background:var(--line); }
+      .auth-step.active{ color:var(--accent-strong); }
+      .auth-step.active::before{ background:var(--accent); }
+      .auth-step.done{ color:var(--ink); }
+      .auth-step.done::before{ background:var(--accent); }
+      .auth-tabs{ display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--surface-2); border-radius:13px; padding:5px; margin-bottom:18px; }
+      .auth-tab{ border:none; background:transparent; border-radius:9px; padding:11px; min-height:46px; font-size:14.5px; font-weight:800; color:var(--muted); }
+      .auth-tab[aria-selected="true"]{ background:var(--surface); color:var(--ink); box-shadow:0 1px 4px rgba(10,30,40,.14); }
+      .auth-form{ display:flex; flex-direction:column; gap:14px; }
+      .pw-wrap{ position:relative; }
+      .pw-eye{ position:absolute; right:6px; top:50%; transform:translateY(-50%); border:none; background:transparent; color:var(--muted); font-size:12.5px; font-weight:800; padding:10px; min-height:40px; }
+      .strength{ height:6px; border-radius:99px; background:var(--line); overflow:hidden; display:none; }
+      .strength.show{ display:block; }
+      .strength i{ display:block; height:100%; width:0; background:var(--red); transition:width .2s ease; }
+      .otp-row{ display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+      .otp-box{
+        width:100%; text-align:center; font-family:var(--mono); font-size:24px; font-weight:700;
+        padding:12px 0; min-height:58px; border-radius:12px; border:1.5px solid var(--line);
+        background:var(--bg); color:var(--ink);
+      }
+      .otp-box:focus{ outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent); }
+      .inbox-card{
+        border:1.5px dashed var(--amber); background:var(--amber-soft); border-radius:14px; padding:14px 16px;
+      }
+      .inbox-card .inbox-head{ display:flex; align-items:center; gap:8px; font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; margin-bottom:6px; }
+      .inbox-card p{ margin:0; font-size:13.5px; font-weight:600; }
+      .inbox-card .inbox-code{ font-family:var(--mono); font-size:26px; font-weight:700; letter-spacing:.3em; margin:8px 0 2px; }
+      .auth-links{ display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+      .link-btn{ border:none; background:none; color:var(--accent-strong); font-size:13.5px; font-weight:800; padding:10px 4px; min-height:44px; }
+      .link-btn[disabled]{ opacity:.45; cursor:not-allowed; }
+      .user-chip{
+        display:none; align-items:center; gap:10px; background:var(--surface); border:1px solid var(--line);
+        border-radius:999px; padding:6px 6px 6px 14px; font-size:13px; font-weight:700; max-width:100%;
+      }
+      .user-chip.show{ display:inline-flex; }
+      .user-chip .u-mail{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:190px; }
+      .user-chip .verified-tag{ color:var(--accent-strong); background:var(--accent-soft); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; }
+      .logout-btn{ border:none; background:var(--red-soft); color:var(--red); border-radius:999px; padding:9px 14px; min-height:38px; font-size:13px; font-weight:800; }
+      .top-right{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+
+      .toast{
+        position:fixed; left:50%; bottom:calc(22px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        transform:translate(-50%, 16px); background:var(--stage); color:#eaf4f6; padding:12px 20px;
+        border-radius:12px; font-size:14px; font-weight:700; opacity:0; pointer-events:none;
+        transition:opacity .2s ease, transform .2s ease; z-index:50; max-width:calc(100vw - 32px); text-align:center;
+        box-shadow:0 10px 30px rgba(0,0,0,.28);
+      }
+      .toast.show{ opacity:1; transform:translate(-50%, 0); }
+      .compat-warn{
+        display:none; margin-bottom:16px; background:var(--amber-soft); color:var(--ink);
+        border:1px solid var(--amber); border-radius:13px; padding:13px 16px; font-size:14px; font-weight:700;
+      }
+      .compat-warn.show{ display:block; }
+
+      /* ---------- screen-share tips & desktop install ---------- */
+      .tips-box{
+        display:none; border:1.5px dashed var(--amber); background:var(--amber-soft);
+        border-radius:13px; padding:13px 15px; font-size:13.5px; font-weight:600; color:var(--ink);
+      }
+      .tips-box.show{ display:block; }
+      .tips-box strong{ display:block; margin-bottom:6px; font-size:13px; letter-spacing:.02em; }
+      .tips-box ol{ margin:0; padding-left:19px; display:flex; flex-direction:column; gap:5px; }
+      .dl-card{ transition:outline-color .2s ease; outline:2px solid transparent; outline-offset:2px; }
+      .dl-card.highlight{ outline-color:var(--accent); }
+      .os-steps{ margin:0; padding-left:20px; display:flex; flex-direction:column; gap:7px; font-size:14px; font-weight:600; color:var(--muted); }
+      .os-steps strong{ color:var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/><path d="M10 8.2v4.6L14.5 10.5z" fill="currentColor" stroke="none"/></svg>
+          </div>
+          <div>
+            <h1>TelaDesk</h1>
+            <p>Compartilhamento de tela ponto a ponto</p>
+          </div>
+        </div>
+        <div class="top-right">
+          <div class="user-chip" id="userChip">
+            <span class="u-mail" id="userEmail"></span>
+            <span class="verified-tag">Verificado</span>
+            <button type="button" class="logout-btn" id="btnLogout">Sair</button>
+          </div>
+          <div class="status-pill" id="statusPill"><span class="status-dot"></span><span id="statusText">Aguardando login</span></div>
+        </div>
+      </header>
+
+      <!-- ============ AUTH GATE ============ -->
+      <main id="view-auth" aria-labelledby="authTitle">
+        <div class="auth-card">
+          <div class="auth-steps" aria-hidden="true">
+            <div class="auth-step active" id="stepInd1">1 · Conta</div>
+            <div class="auth-step" id="stepInd2">2 · Código por e-mail</div>
+            <div class="auth-step" id="stepInd3">3 · TelaDesk</div>
+          </div>
+
+          <!-- Step 1: login / register -->
+          <div id="authStep1">
+            <h2 id="authTitle">Entrar no TelaDesk</h2>
+            <p class="sub">O compartilhamento de tela só é liberado depois do login e da confirmação do código enviado ao seu e-mail. Sem isso, nenhuma sala pode ser criada ou acessada.</p>
+            <div class="auth-tabs" role="tablist" aria-label="Entrar ou criar conta">
+              <button type="button" class="auth-tab" id="tabLogin" role="tab" aria-selected="true">Entrar</button>
+              <button type="button" class="auth-tab" id="tabRegister" role="tab" aria-selected="false">Criar conta</button>
+            </div>
+            <form class="auth-form" id="authForm" novalidate>
+              <div id="nameField" style="display:none">
+                <label class="field" for="authName">Seu nome</label>
+                <input class="text-input" id="authName" type="text" maxlength="40" placeholder="Como você quer ser chamado" autocomplete="name" />
+              </div>
+              <div>
+                <label class="field" for="authEmail">E-mail</label>
+                <input class="text-input" id="authEmail" type="email" placeholder="voce@exemplo.com" autocomplete="email" inputmode="email" required />
+              </div>
+              <div>
+                <label class="field" for="authPassword">Senha</label>
+                <div class="pw-wrap">
+                  <input class="text-input" id="authPassword" type="password" placeholder="Mínimo 8 caracteres, com letra e número" autocomplete="current-password" style="padding-right:74px" required />
+                  <button type="button" class="pw-eye" id="btnPwEye" aria-label="Mostrar ou ocultar a senha">Mostrar</button>
+                </div>
+                <div class="strength" id="pwStrength" style="margin-top:8px"><i id="pwStrengthBar"></i></div>
+                <p class="hint" id="pwHint" style="margin-top:6px;display:none">Use ao menos 8 caracteres, misturando letras e números.</p>
+              </div>
+              <div>
+                <label class="field" for="authPassword2" id="pw2Label" style="display:none">Confirmar senha</label>
+                <input class="text-input" id="authPassword2" type="password" placeholder="Repita a senha" autocomplete="new-password" style="display:none" />
+              </div>
+              <div class="error-box" id="authError" role="alert"></div>
+              <button type="submit" class="btn btn-primary btn-block" id="btnAuthSubmit">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                <span id="btnAuthSubmitText">Entrar e receber o código</span>
+              </button>
+              <p class="hint" style="text-align:center">Ao continuar, um código de 6 dígitos é enviado ao e-mail informado. A sessão vale só nesta aba: sair ou fechar a página encerra o acesso na hora.</p>
+            </form>
+          </div>
+
+          <!-- Step 2: email code -->
+          <div id="authStep2" style="display:none">
+            <h2>Confira seu e-mail</h2>
+            <p class="sub">Enviamos um código de 6 dígitos para <strong id="otpEmailLabel"></strong>. Digite o código para liberar o TelaDesk — ele vale por <strong>10 minutos</strong> e por no máximo <strong>5 tentativas</strong>.</p>
+            <div class="inbox-card" id="inboxCard">
+              <div class="inbox-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                Prévia do e-mail de verificação
+              </div>
+              <p>Assunto: <strong>Seu código de acesso ao TelaDesk</strong></p>
+              <p class="inbox-code" id="inboxCode">------</p>
+              <p>Este é o e-mail que você receberia com um servidor de e-mail conectado. Nesta versão do app, ele aparece aqui para você concluir a verificação agora.</p>
+            </div>
+            <form class="auth-form" id="otpForm" style="margin-top:18px" novalidate>
+              <div>
+                <label class="field" id="otpLabel">Código de verificação</label>
+                <div class="otp-row" role="group" aria-labelledby="otpLabel">
+                  <input class="otp-box" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="Dígito 1" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 2" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 3" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 4" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 5" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 6" />
+                </div>
+              </div>
+              <p class="hint">Expira em <strong id="otpCountdown">10:00</strong> · Tentativas restantes: <strong id="otpAttempts">5</strong></p>
+              <div class="error-box" id="otpError" role="alert"></div>
+              <button type="submit" class="btn btn-primary btn-block" id="btnVerify">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                Validar código e entrar
+              </button>
+              <div class="auth-links">
+                <button type="button" class="link-btn" id="btnBackToLogin">← Voltar ao login</button>
+                <button type="button" class="link-btn" id="btnResend" disabled><span id="resendLabel">Reenviar código</span> <span id="resendWrap">(<span id="resendCountdown">30</span>s)</span></button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </main>
+
+      <div id="appMain">
+      <div class="compat-warn" id="compatWarn"></div>
+
+      <!-- ============ HOME ============ -->
+      <main id="view-home">
+        <div class="intro">
+          <h2>Mostre sua tela para alguém, <em>sem instalar nada.</em></h2>
+          <p>Um código de 6 letras conecta os dois navegadores direto, ponto a ponto. Ideal para suporte rápido, apresentar um trabalho ou ajudar alguém à distância.</p>
+        </div>
+
+        <div class="actions">
+          <!-- HOST -->
+          <section class="card" aria-labelledby="hostTitle">
+            <div class="card-head">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/><circle cx="12" cy="10.5" r="2.4"/></svg>
+              </div>
+              <div>
+                <h3 id="hostTitle">Compartilhar minha tela</h3>
+                <p class="desc">Você mostra sua tela e recebe um código para passar a quem vai assistir.</p>
+              </div>
+            </div>
+            <div>
+              <label class="field" for="hostName">Seu nome (aparece no chat)</label>
+              <input class="text-input" id="hostName" type="text" maxlength="30" placeholder="Ex.: Leandro" autocomplete="name" />
+            </div>
+            <div>
+              <span class="field" style="display:block">Áudio da sessão</span>
+              <div class="toggle-row">
+                <button type="button" class="toggle" id="optMic" aria-pressed="true"><span class="t-dot"></span>Meu microfone</button>
+                <button type="button" class="toggle" id="optSysAudio" aria-pressed="false"><span class="t-dot"></span>Áudio do sistema</button>
+              </div>
+              <p class="hint" style="margin-top:8px">O áudio do sistema é pedido na janela de seleção da tela — marque “Compartilhar áudio” nela.</p>
+            </div>
+            <div class="error-box" id="hostError" role="alert"></div>
+            <div class="tips-box" id="hostTips">
+              <strong>Se o seletor de tela não abrir — ou fechar sozinho</strong>
+              <ol>
+                <li>Abra o TelaDesk <strong>direto numa guia do Chrome ou Edge</strong> no computador. Aberto dentro da prévia de outro app, o navegador pode bloquear a captura sem nem mostrar o seletor — e isso <strong>não</strong> é um cancelamento seu.</li>
+                <li><strong>macOS:</strong> Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela (e Áudio do Sistema) → ative o seu navegador, feche-o e abra de novo.</li>
+                <li><strong>Windows 10 ou superior:</strong> no seletor do navegador, escolha a tela, janela ou aba e clique em <strong>Compartilhar</strong>. Se ele fechar sozinho, feche outros apps que estejam capturando a tela (Teams, Zoom, OBS) e tente de novo.</li>
+                <li>Clicar fora do seletor ou em “Cancelar” interrompe o início — nesse caso, basta clicar de novo em “Iniciar compartilhamento”.</li>
+              </ol>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" id="btnStartHost">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8v14.4L19 12z" fill="currentColor" stroke="none"/></svg>
+              Iniciar compartilhamento
+            </button>
+          </section>
+
+          <!-- VIEWER -->
+          <section class="card" aria-labelledby="joinTitle">
+            <div class="card-head">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </div>
+              <div>
+                <h3 id="joinTitle">Assistir a uma tela</h3>
+                <p class="desc">Digite o código que a outra pessoa te passou e a tela dela aparece aqui.</p>
+              </div>
+            </div>
+            <div>
+              <label class="field" for="joinName">Seu nome (aparece no chat)</label>
+              <input class="text-input" id="joinName" type="text" maxlength="30" placeholder="Ex.: Convidado" autocomplete="name" />
+            </div>
+            <div>
+              <label class="field" for="joinCode">Código da sessão</label>
+              <input class="text-input code-input" id="joinCode" type="text" maxlength="7" placeholder="ABC-DEF" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+            </div>
+            <div>
+              <span class="field" style="display:block">Falar de volta</span>
+              <div class="toggle-row">
+                <button type="button" class="toggle" id="optJoinMic" aria-pressed="false"><span class="t-dot"></span>Usar meu microfone</button>
+              </div>
+            </div>
+            <div class="error-box" id="joinError" role="alert"></div>
+            <button type="button" class="btn btn-primary btn-block" id="btnJoin">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              Entrar na sessão
+            </button>
+          </section>
+        </div>
+
+        <section class="how" aria-labelledby="howTitle">
+          <h3 id="howTitle">Como funciona</h3>
+          <div class="steps">
+            <div class="step"><div class="step-num">1</div><div><strong>Quem mostra inicia</strong><span>Clica em compartilhar, escolhe a tela, janela ou aba e recebe o código da sessão.</span></div></div>
+            <div class="step"><div class="step-num">2</div><div><strong>Passa o código</strong><span>Envia as 6 letras por WhatsApp, e-mail ou telefone — só para quem deve assistir.</span></div></div>
+            <div class="step"><div class="step-num">3</div><div><strong>Conexão direta</strong><span>Quem assiste digita o código e a tela aparece na hora, com chat e áudio dos dois lados.</span></div></div>
+          </div>
+          <p class="privacy-note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            <span>O vídeo e o áudio trafegam direto entre os dois navegadores pela tecnologia WebRTC, com criptografia de ponta a ponta do transporte — nenhum servidor recebe ou grava a sua tela. Um serviço de sinalização só apresenta um navegador ao outro no início. Funciona melhor no Chrome ou Edge no computador.</span>
+          </p>
+        </section>
+
+        <section class="how" aria-labelledby="dlTitle">
+          <h3 id="dlTitle">TelaDesk no seu computador — Windows e macOS</h3>
+          <p class="hint" style="margin:-6px 0 16px">Instale o TelaDesk como aplicativo pelo navegador: ele ganha ícone próprio (menu Iniciar, área de trabalho ou Dock), abre em janela própria, fora da prévia de outros apps — e é nessa janela que o seletor de tela abre sem o bloqueio que mostrava “você cancelou a seleção”.</p>
+          <div class="actions">
+            <div class="card dl-card" id="dlWin">
+              <div class="card-head">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M9.5 20.5h5M12 16.5v4"/></svg>
+                </div>
+                <div>
+                  <h3>Windows 10 ou superior</h3>
+                  <p class="desc">Pelo Microsoft Edge ou Google Chrome</p>
+                </div>
+              </div>
+              <ol class="os-steps">
+                <li>Abra o TelaDesk no <strong>Edge</strong> ou no <strong>Chrome</strong>.</li>
+                <li>No Edge: menu <strong>⋯ → Aplicativos → Instalar o TelaDesk</strong>. No Chrome: menu <strong>⋮ → Salvar e compartilhar → Instalar página como app</strong>.</li>
+                <li>Confirme em <strong>Instalar</strong>. O TelaDesk aparece no menu Iniciar e, se quiser, fixado na barra de tarefas.</li>
+                <li>Abra pelo ícone: em janela própria, clique em <strong>Iniciar compartilhamento</strong> e o seletor de tela abre normalmente.</li>
+              </ol>
+            </div>
+            <div class="card dl-card" id="dlMac">
+              <div class="card-head">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M9.5 20.5h5M12 16.5v4"/></svg>
+                </div>
+                <div>
+                  <h3>macOS</h3>
+                  <p class="desc">Pelo Google Chrome ou Safari</p>
+                </div>
+              </div>
+              <ol class="os-steps">
+                <li>Abra o TelaDesk no <strong>Chrome</strong> (ou no Safari).</li>
+                <li>No Chrome: menu <strong>⋮ → Salvar e compartilhar → Instalar página como app</strong>. No Safari: <strong>Arquivo → Adicionar ao Dock</strong>.</li>
+                <li>Confirme: o TelaDesk ganha ícone no <strong>Launchpad</strong> e no <strong>Dock</strong>, em janela própria.</li>
+                <li>Na primeira vez que compartilhar, libere o navegador em <strong>Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela</strong>.</li>
+              </ol>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" id="btnInstallApp" style="margin-top:16px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10 12 14.5 16.5 10M4 19.5h16"/></svg>
+            Instalar o TelaDesk neste computador
+          </button>
+          <p class="hint" id="installHint" style="margin-top:10px">Se o botão não abrir a instalação, siga os passos do cartão do seu sistema acima — é o mesmo resultado.</p>
+          <p class="privacy-note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10 12 14.5 16.5 10M4 19.5h16"/></svg>
+            <span>Um instalador <strong>.exe</strong> (Windows) ou <strong>.dmg</strong> (macOS) assinado é um passo separado: ele é gerado a partir de um projeto desktop (Electron/Tauri) com os certificados de assinatura da Microsoft e da Apple, fora desta página web. A instalação pelo navegador acima entrega o uso equivalente — ícone próprio, janela própria e compartilhamento de tela liberado — sem baixar nenhum arquivo.</span>
+          </p>
+        </section>
+      </main>
+
+      <!-- ============ SESSION ============ -->
+      <main id="view-session" aria-live="polite">
+        <div class="session-bar">
+          <div class="code-chip">
+            <span class="lbl">Código</span>
+            <span class="val" id="sessionCode">------</span>
+            <button type="button" class="chip-btn" id="btnCopyCode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              Copiar
+            </button>
+          </div>
+          <span class="meta-chip">Tempo <strong id="sessionTimer">00:00</strong></span>
+          <span class="meta-chip">Assistindo <strong id="viewerCount">0</strong></span>
+          <span class="meta-chip" id="netChip" style="display:none">Latência <strong id="netRtt">—</strong></span>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-ghost" id="btnCopyInvite" style="min-height:44px;padding:10px 16px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+            Copiar convite
+          </button>
+        </div>
+
+        <div class="session-grid">
+          <div class="stage-wrap">
+            <div class="stage" id="stage">
+              <video id="mainVideo" autoplay playsinline></video>
+              <div class="stage-placeholder" id="stagePlaceholder">
+                <svg class="pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/></svg>
+                <strong id="placeholderTitle">Preparando a sessão…</strong>
+                <span id="placeholderText">Aguardando conexão.</span>
+              </div>
+              <span class="live-badge" id="liveBadge"><span class="status-dot"></span>Ao vivo</span>
+              <span class="role-badge" id="roleBadge">Anfitrião</span>
+            </div>
+            <div class="controls">
+              <button type="button" class="ctl" id="btnMicToggle">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>
+                <span>Microfone</span>
+              </button>
+              <button type="button" class="ctl" id="btnPauseToggle" style="display:none">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
+                <span>Pausar tela</span>
+              </button>
+              <button type="button" class="ctl" id="btnFullscreen">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+                <span>Tela cheia</span>
+              </button>
+              <button type="button" class="ctl danger" id="btnEnd">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 6.6a8.5 8.5 0 1 1-12.8 0M12 3v8"/></svg>
+                <span>Encerrar</span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="side" aria-labelledby="chatTitle">
+            <h3 id="chatTitle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/></svg>
+              Chat da sessão
+              <span class="count" id="chatState">desconectado</span>
+            </h3>
+            <div class="chat-log" id="chatLog">
+              <p class="chat-empty" id="chatEmpty">As mensagens trocadas aqui vão direto para a outra pessoa, sem passar por servidor.</p>
+            </div>
+            <form class="chat-form" id="chatForm">
+              <input id="chatInput" type="text" maxlength="500" placeholder="Escrever mensagem…" autocomplete="off" disabled />
+              <button type="submit" class="chat-send" id="chatSend" disabled aria-label="Enviar mensagem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg>
+              </button>
+            </form>
+          </aside>
+        </div>
+        <audio id="remoteAudio" autoplay style="display:none"></audio>
+      </main>
+      </div><!-- /#appMain -->
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script>
+    (function(){
+      "use strict";
+      var PEER_PREFIX = "teladesk-muse-v1-";
+      var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+      var $ = function(id){ return document.getElementById(id); };
+      var els = {
+        statusPill: $("statusPill"), statusText: $("statusText"),
+        home: $("view-home"), session: $("view-session"),
+        hostName: $("hostName"), joinName: $("joinName"), joinCode: $("joinCode"),
+        optMic: $("optMic"), optSysAudio: $("optSysAudio"), optJoinMic: $("optJoinMic"),
+        hostError: $("hostError"), joinError: $("joinError"), hostTips: $("hostTips"),
+        btnStartHost: $("btnStartHost"), btnJoin: $("btnJoin"),
+        sessionCode: $("sessionCode"), sessionTimer: $("sessionTimer"),
+        viewerCount: $("viewerCount"), netChip: $("netChip"), netRtt: $("netRtt"),
+        mainVideo: $("mainVideo"), stage: $("stage"),
+        placeholder: $("stagePlaceholder"), phTitle: $("placeholderTitle"), phText: $("placeholderText"),
+        liveBadge: $("liveBadge"), roleBadge: $("roleBadge"),
+        btnCopyCode: $("btnCopyCode"), btnCopyInvite: $("btnCopyInvite"),
+        btnMicToggle: $("btnMicToggle"), btnPauseToggle: $("btnPauseToggle"),
+        btnFullscreen: $("btnFullscreen"), btnEnd: $("btnEnd"),
+        chatLog: $("chatLog"), chatEmpty: $("chatEmpty"), chatForm: $("chatForm"),
+        chatInput: $("chatInput"), chatSend: $("chatSend"), chatState: $("chatState"),
+        remoteAudio: $("remoteAudio"), toast: $("toast"), compatWarn: $("compatWarn")
+      };
+
+      var state = {
+        role: null,            // 'host' | 'viewer'
+        peer: null,
+        code: "",
+        myName: "Participante",
+        screenStream: null,    // host: display capture
+        micStream: null,       // local microphone
+        outStream: null,       // host: combined stream sent to viewers
+        calls: {},             // peerId -> MediaConnection (host: viewers; viewer: host call)
+        dataConns: {},         // peerId -> DataConnection
+        viewers: 0,
+        startedAt: null,
+        timerInt: null,
+        statsInt: null,
+        micOn: true,
+        paused: false,
+        ended: false
+      };
+
+      /* ---------- helpers ---------- */
+      var toastTimer = null;
+      function toast(msg){
+        els.toast.textContent = msg;
+        els.toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function(){ els.toast.classList.remove("show"); }, 3200);
+      }
+      function setStatus(mode, text){
+        els.statusPill.className = "status-pill" + (mode ? " " + mode : "");
+        els.statusText.textContent = text;
+      }
+      function showError(el, msg){ el.textContent = msg; el.classList.add("show"); }
+      function hideError(el){ el.textContent = ""; el.classList.remove("show"); }
+      function genCode(){
+        var c = "";
+        for (var i = 0; i < 6; i++) c += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+        return c;
+      }
+      function prettyCode(c){ return c ? c.slice(0,3) + "-" + c.slice(3) : "------"; }
+      function cleanCode(raw){
+        return (raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+      }
+      function copyText(text, okMsg){
+        function done(){ toast(okMsg); }
+        if (navigator.clipboard && navigator.clipboard.writeText){
+          navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
+        } else fallback();
+        function fallback(){
+          var ta = document.createElement("textarea");
+          ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); done(); }
+          catch(e){ toast("Não foi possível copiar. Código: " + text); }
+          document.body.removeChild(ta);
+        }
+      }
+      function fmtTime(ms){
+        var s = Math.floor(ms / 1000);
+        var m = Math.floor(s / 60); s = s % 60;
+        var h = Math.floor(m / 60); m = m % 60;
+        function p(n){ return (n < 10 ? "0" : "") + n; }
+        return (h > 0 ? p(h) + ":" : "") + p(m) + ":" + p(s);
+      }
+      function sysMsg(text){
+        if (els.chatEmpty) els.chatEmpty.style.display = "none";
+        var d = document.createElement("div");
+        d.className = "msg sys"; d.textContent = text;
+        els.chatLog.appendChild(d);
+        els.chatLog.scrollTop = els.chatLog.scrollHeight;
+      }
+      function chatMsg(who, text, mine){
+        if (els.chatEmpty) els.chatEmpty.style.display = "none";
+        var d = document.createElement("div");
+        d.className = "msg " + (mine ? "me" : "them");
+        var w = document.createElement("span");
+        w.className = "who"; w.textContent = who;
+        d.appendChild(w);
+        d.appendChild(document.createTextNode(text));
+        els.chatLog.appendChild(d);
+        els.chatLog.scrollTop = els.chatLog.scrollHeight;
+      }
+      function setChatEnabled(on){
+        els.chatInput.disabled = !on;
+        els.chatSend.disabled = !on;
+        els.chatState.textContent = on ? "conectado" : "desconectado";
+      }
+
+      /* toggles on home */
+      function bindToggle(btn){
+        btn.addEventListener("click", function(){
+          btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") === "true" ? "false" : "true");
+        });
+      }
+      bindToggle(els.optMic); bindToggle(els.optSysAudio); bindToggle(els.optJoinMic);
+      function toggleOn(btn){ return btn.getAttribute("aria-pressed") === "true"; }
+
+      els.joinCode.addEventListener("input", function(){
+        var c = cleanCode(els.joinCode.value);
+        els.joinCode.value = c.length > 3 ? c.slice(0,3) + "-" + c.slice(3) : c;
+      });
+
+      /* ---------- screen-capture diagnosis ----------
+         Um NotAllowedError do getDisplayMedia NÃO significa que a pessoa
+         cancelou: quando a página está embutida na prévia de outro app ou o
+         sistema operacional não liberou a gravação de tela, o navegador
+         rejeita com o mesmo erro sem nem mostrar o seletor. As funções
+         abaixo separam esses casos para não culpar quem clicou. */
+      var hostBtnHTML = els.btnStartHost.innerHTML;
+      function isEmbedded(){
+        try { return window.self !== window.top; } catch(e){ return true; }
+      }
+      function displayCaptureBlockedByPolicy(){
+        try {
+          if (document.permissionsPolicy && document.permissionsPolicy.allowsFeature)
+            return !document.permissionsPolicy.allowsFeature("display-capture");
+          if (document.featurePolicy && document.featurePolicy.allowsFeature)
+            return !document.featurePolicy.allowsFeature("display-capture");
+        } catch(e){}
+        return false;
+      }
+      function captureScreen(wantSys){
+        // Constraints mínimas primeiro; se o navegador reclamar das
+        // preferências de frameRate, tenta de novo com o básico.
+        return navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30, max: 30 } },
+          audio: wantSys
+        }).catch(function(err){
+          if (err && (err.name === "OverconstrainedError" || err.name === "NotFoundError")){
+            return navigator.mediaDevices.getDisplayMedia({ video: true, audio: wantSys });
+          }
+          throw err;
+        });
+      }
+
+      /* compatibility notice */
+      var isSecure = window.isSecureContext;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+        els.compatWarn.textContent = "Aviso: este navegador não oferece captura de tela (comum em celulares). Para compartilhar a tela, abra o TelaDesk no Chrome ou Edge em um computador. Assistir a uma tela continua possível aqui.";
+        els.compatWarn.classList.add("show");
+      } else if (!isSecure){
+        els.compatWarn.textContent = "Aviso: o compartilhamento de tela exige uma conexão segura (HTTPS).";
+        els.compatWarn.classList.add("show");
+      } else if (displayCaptureBlockedByPolicy()){
+        els.compatWarn.textContent = "Aviso: o TelaDesk está aberto dentro de outra página ou app, e esse contêiner está bloqueando a captura de tela — o seletor nem aparece. Abra o TelaDesk direto numa guia do Chrome ou Edge (ou instale o aplicativo, na seção abaixo) para compartilhar.";
+        els.compatWarn.classList.add("show");
+        els.hostTips.classList.add("show");
+      }
+
+      function peerAvailable(){
+        return typeof window.Peer !== "undefined";
+      }
+      function peerErrorMessage(err){
+        var t = err && err.type ? err.type : "";
+        if (t === "peer-unavailable") return "Nenhuma sessão encontrada com esse código. Confira as letras e tente de novo.";
+        if (t === "unavailable-id") return "Esse código já está em uso. Tente iniciar novamente.";
+        if (t === "network" || t === "server-error" || t === "socket-error" || t === "socket-closed")
+          return "Falha ao alcançar o serviço de sinalização. Verifique sua internet e tente novamente.";
+        if (t === "browser-incompatible") return "Este navegador não é compatível com WebRTC.";
+        return "Algo deu errado na conexão (" + (t || "erro desconhecido") + "). Tente novamente.";
+      }
+
+      /* ---------- session view ---------- */
+      function enterSessionView(role){
+        els.home.classList.add("hide");
+        els.session.classList.add("show");
+        els.roleBadge.textContent = role === "host" ? "Você está compartilhando" : "Você está assistindo";
+        els.sessionCode.textContent = prettyCode(state.code);
+        els.btnPauseToggle.style.display = role === "host" ? "" : "none";
+        state.startedAt = Date.now();
+        els.sessionTimer.textContent = "00:00";
+        state.timerInt = setInterval(function(){
+          els.sessionTimer.textContent = fmtTime(Date.now() - state.startedAt);
+        }, 1000);
+        window.scrollTo(0, 0);
+      }
+      function setPlaceholder(title, text, show){
+        els.phTitle.textContent = title;
+        els.phText.textContent = text;
+        els.placeholder.style.display = show === false ? "none" : "flex";
+      }
+      function attachMainStream(stream){
+        els.mainVideo.srcObject = stream;
+        var p = els.mainVideo.play();
+        if (p && p.catch) p.catch(function(){});
+        setPlaceholder("", "", false);
+        els.liveBadge.classList.add("show");
+      }
+      function updateViewerCount(){
+        els.viewerCount.textContent = String(state.viewers);
+      }
+
+      /* ---------- data (chat) ---------- */
+      function wireDataConn(conn){
+        state.dataConns[conn.peer] = conn;
+        conn.on("open", function(){
+          setChatEnabled(true);
+          conn.send({ type: "hello", name: state.myName, role: state.role });
+          if (state.role === "host") startCallToViewer(conn.peer);
+        });
+        conn.on("data", function(data){
+          if (!data || typeof data !== "object") return;
+          if (data.type === "chat") chatMsg(data.name || "Participante", String(data.text || ""), false);
+          else if (data.type === "hello"){
+            sysMsg((data.name || "Participante") + (data.role === "host" ? " (anfitrião)" : "") + " entrou na sessão.");
+            if (state.role === "host") updateViewerCount();
+          }
+          else if (data.type === "bye") sysMsg("A outra pessoa saiu da sessão.");
+        });
+        conn.on("close", function(){
+          delete state.dataConns[conn.peer];
+          if (state.role === "host"){
+            state.viewers = Math.max(0, state.viewers - 1); updateViewerCount();
+            if (state.viewers === 0){
+              setPlaceholder("Sua tela está pronta", "Compartilhe o código " + prettyCode(state.code) + " — assim que a pessoa entrar, ela passa a ver sua tela e o chat conecta.", true);
+              els.liveBadge.classList.remove("show");
+              els.mainVideo.srcObject = state.outStream;
+              setChatEnabled(false);
+            }
+          }
+        });
+        conn.on("error", function(){ /* surfaced via peer error too */ });
+      }
+      function broadcastChat(text){
+        var sent = false;
+        for (var k in state.dataConns){
+          var c = state.dataConns[k];
+          if (c && c.open){ c.send({ type: "chat", name: state.myName, text: text }); sent = true; }
+        }
+        return sent;
+      }
+      els.chatForm.addEventListener("submit", function(ev){
+        ev.preventDefault();
+        var text = els.chatInput.value.trim();
+        if (!text) return;
+        if (broadcastChat(text)){ chatMsg(state.myName, text, true); els.chatInput.value = ""; }
+        else toast("O chat ainda não conectou com a outra pessoa.");
+      });
+
+      /* ---------- media calls ---------- */
+      function startCallToViewer(viewerPeerId){
+        if (!state.outStream || !state.peer) return;
+        if (state.calls[viewerPeerId]) return;
+        var call = state.peer.call(viewerPeerId, state.outStream);
+        if (!call) return;
+        state.calls[viewerPeerId] = call;
+        state.viewers++; updateViewerCount();
+        setStatus("live", "Compartilhando — pessoa assistindo");
+        sysMsg("Você começou a transmitir sua tela.");
+        wireCallEvents(call, true);
+      }
+      function wireCallEvents(call, isOutgoing){
+        call.on("stream", function(remote){
+          // Incoming stream: for the viewer it's the host's screen; for the host it's viewer talkback audio.
+          if (state.role === "viewer"){
+            attachMainStream(remote);
+            setStatus("live", "Conectado — assistindo à tela");
+            els.netChip.style.display = "";
+            startStats(call);
+          } else {
+            // viewer microphone talkback: play audio only, keep screen on main view
+            if (remote.getAudioTracks().length){
+              els.remoteAudio.srcObject = remote;
+              var p = els.remoteAudio.play(); if (p && p.catch) p.catch(function(){});
+              sysMsg("O áudio da outra pessoa foi conectado.");
+            }
+          }
+        });
+        call.on("close", function(){
+          delete state.calls[call.peer];
+          if (state.role === "viewer" && !state.ended){
+            setPlaceholder("Transmissão encerrada", "O anfitrião parou de compartilhar a tela.", true);
+            els.liveBadge.classList.remove("show");
+            setStatus("waiting", "O anfitrião encerrou o compartilhamento");
+          }
+        });
+        call.on("error", function(err){ toast(peerErrorMessage(err)); });
+      }
+      function startStats(call){
+        stopStats();
+        var pc = call.peerConnection;
+        if (!pc || !pc.getStats) return;
+        state.statsInt = setInterval(function(){
+          pc.getStats(null).then(function(report){
+            report.forEach(function(r){
+              if (r.type === "candidate-pair" && r.state === "succeeded" && typeof r.currentRoundTripTime === "number"){
+                els.netRtt.textContent = Math.round(r.currentRoundTripTime * 1000) + " ms";
+              }
+            });
+          }).catch(function(){});
+        }, 3000);
+      }
+      function stopStats(){ if (state.statsInt){ clearInterval(state.statsInt); state.statsInt = null; } }
+
+      /* ---------- microphone ---------- */
+      function getMic(){
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+          .catch(function(){ toast("Microfone não autorizado — a sessão segue sem o seu áudio."); return null; });
+      }
+      function applyMicState(){
+        var tracks = [];
+        if (state.micStream) tracks = tracks.concat(state.micStream.getAudioTracks());
+        tracks.forEach(function(t){ t.enabled = state.micOn; });
+        els.btnMicToggle.classList.toggle("off", !state.micOn);
+        els.btnMicToggle.querySelector("span").textContent = state.micOn ? "Microfone" : "Microfone desligado";
+      }
+
+      /* ================= AUTH GATE (login + código por e-mail) =================
+         Contas e sessão vivem só na memória desta aba: nada é gravado em
+         localStorage/cookies. Fechar a página, recarregar ou sair encerra a
+         sessão e exige login + novo código. Sem verified=true, nenhuma função
+         de sala é executável (ver requireAuth nos botões de compartilhar/entrar). */
+      var auth = {
+        mode: "login",
+        accounts: {},     // email -> { name, salt, hash }
+        pending: null,    // { email, code, expiresAt, attemptsLeft }
+        user: null,       // { email, name }
+        verified: false,
+        expiryInt: null,
+        resendInt: null
+      };
+      var aEls = {
+        view: $("view-auth"), appMain: $("appMain"),
+        step1: $("authStep1"), step2: $("authStep2"),
+        ind1: $("stepInd1"), ind2: $("stepInd2"), ind3: $("stepInd3"),
+        tabLogin: $("tabLogin"), tabRegister: $("tabRegister"),
+        form: $("authForm"), nameField: $("nameField"), name: $("authName"),
+        email: $("authEmail"), pw: $("authPassword"), pw2: $("authPassword2"), pw2Label: $("pw2Label"),
+        pwEye: $("btnPwEye"), strength: $("pwStrength"), strengthBar: $("pwStrengthBar"), pwHint: $("pwHint"),
+        error: $("authError"), submit: $("btnAuthSubmit"), submitText: $("btnAuthSubmitText"),
+        otpForm: $("otpForm"), otpEmail: $("otpEmailLabel"), inboxCode: $("inboxCode"),
+        otpError: $("otpError"), otpCountdown: $("otpCountdown"), otpAttempts: $("otpAttempts"),
+        btnResend: $("btnResend"), resendCountdown: $("resendCountdown"), btnBack: $("btnBackToLogin"),
+        userChip: $("userChip"), userEmail: $("userEmail"), btnLogout: $("btnLogout"),
+        boxes: Array.prototype.slice.call(document.querySelectorAll(".otp-box"))
+      };
+      function requireAuth(){
+        if (auth.verified && auth.user) return true;
+        toast("Faça login e valide o código do e-mail para usar o TelaDesk.");
+        aEls.view.scrollIntoView({ behavior: "smooth", block: "start" });
+        return false;
+      }
+      function validEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); }
+      function pwScore(pw){
+        var s = 0;
+        if (pw.length >= 8) s++;
+        if (pw.length >= 12) s++;
+        if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) s++;
+        if (/\d/.test(pw)) s++;
+        if (/[^A-Za-z0-9]/.test(pw)) s++;
+        return s; // 0..5
+      }
+      function randomHex(bytes){
+        var arr = new Uint8Array(bytes);
+        (window.crypto || {}).getRandomValues ? crypto.getRandomValues(arr) : arr.forEach(function(_,i){ arr[i] = Math.floor(Math.random()*256); });
+        return Array.prototype.map.call(arr, function(b){ return ("0" + b.toString(16)).slice(-2); }).join("");
+      }
+      function hashPassword(salt, pw){
+        var data = new TextEncoder().encode(salt + "::" + pw);
+        if (crypto && crypto.subtle && crypto.subtle.digest){
+          return crypto.subtle.digest("SHA-256", data).then(function(buf){
+            return Array.prototype.map.call(new Uint8Array(buf), function(b){ return ("0" + b.toString(16)).slice(-2); }).join("");
+          });
+        }
+        // Fallback (contextos sem WebCrypto): hash simples, só para manter o fluxo.
+        var h = 0, str = salt + "::" + pw;
+        for (var i = 0; i < str.length; i++){ h = ((h << 5) - h + str.charCodeAt(i)) | 0; }
+        return Promise.resolve("fallback-" + h);
+      }
+      function genOtpCode(){
+        var n;
+        if (window.crypto && crypto.getRandomValues){
+          var a = new Uint32Array(1); crypto.getRandomValues(a); n = a[0] % 1000000;
+        } else n = Math.floor(Math.random() * 1000000);
+        return ("000000" + n).slice(-6);
+      }
+      function setAuthMode(mode){
+        auth.mode = mode;
+        var reg = mode === "register";
+        aEls.tabLogin.setAttribute("aria-selected", reg ? "false" : "true");
+        aEls.tabRegister.setAttribute("aria-selected", reg ? "true" : "false");
+        aEls.nameField.style.display = reg ? "" : "none";
+        aEls.pw2.style.display = reg ? "" : "none";
+        aEls.pw2Label.style.display = reg ? "" : "none";
+        aEls.pwHint.style.display = reg ? "" : "none";
+        aEls.strength.classList.toggle("show", reg);
+        aEls.pw.setAttribute("autocomplete", reg ? "new-password" : "current-password");
+        aEls.submitText.textContent = reg ? "Criar conta e receber o código" : "Entrar e receber o código";
+        $("authTitle").textContent = reg ? "Criar sua conta" : "Entrar no TelaDesk";
+        hideError(aEls.error);
+      }
+      aEls.tabLogin.addEventListener("click", function(){ setAuthMode("login"); });
+      aEls.tabRegister.addEventListener("click", function(){ setAuthMode("register"); });
+      aEls.pwEye.addEventListener("click", function(){
+        var show = aEls.pw.type === "password";
+        aEls.pw.type = show ? "text" : "password";
+        aEls.pw2.type = show ? "text" : "password";
+        aEls.pwEye.textContent = show ? "Ocultar" : "Mostrar";
+      });
+      aEls.pw.addEventListener("input", function(){
+        if (auth.mode !== "register") return;
+        var s = pwScore(aEls.pw.value);
+        aEls.strengthBar.style.width = (s * 20) + "%";
+        aEls.strengthBar.style.background = s <= 2 ? "var(--red)" : (s === 3 ? "var(--amber)" : "var(--accent)");
+      });
+
+      function startOtpTimers(){
+        clearInterval(auth.expiryInt); clearInterval(auth.resendInt);
+        var tick = function(){
+          if (!auth.pending) return;
+          var left = Math.max(0, auth.pending.expiresAt - Date.now());
+          aEls.otpCountdown.textContent = fmtTime(left);
+          if (left <= 0){
+            clearInterval(auth.expiryInt);
+            showError(aEls.otpError, "O código expirou. Peça um novo em “Reenviar código”.");
+            auth.pending.code = null;
+          }
+        };
+        tick();
+        auth.expiryInt = setInterval(tick, 500);
+        var resendLeft = 30;
+        aEls.btnResend.disabled = true;
+        $("resendWrap").style.display = "";
+        aEls.resendCountdown.textContent = String(resendLeft);
+        auth.resendInt = setInterval(function(){
+          resendLeft--;
+          if (resendLeft <= 0){
+            clearInterval(auth.resendInt);
+            aEls.btnResend.disabled = false;
+            $("resendWrap").style.display = "none";
+          } else aEls.resendCountdown.textContent = String(resendLeft);
+        }, 1000);
+      }
+      function sendCode(email){
+        auth.pending = { email: email, code: genOtpCode(), expiresAt: Date.now() + 10 * 60 * 1000, attemptsLeft: 5 };
+        aEls.otpEmail.textContent = email;
+        aEls.inboxCode.textContent = auth.pending.code;
+        aEls.otpAttempts.textContent = "5";
+        hideError(aEls.otpError);
+        aEls.boxes.forEach(function(b){ b.value = ""; });
+        aEls.step1.style.display = "none";
+        aEls.step2.style.display = "";
+        aEls.ind1.className = "auth-step done";
+        aEls.ind2.className = "auth-step active";
+        startOtpTimers();
+        if (aEls.boxes[0]) aEls.boxes[0].focus();
+        toast("Código de verificação enviado para " + email);
+      }
+      aEls.form.addEventListener("submit", function(ev){
+        ev.preventDefault();
+        hideError(aEls.error);
+        var email = (aEls.email.value || "").trim().toLowerCase();
+        var pw = aEls.pw.value || "";
+        if (!validEmail(email)){ showError(aEls.error, "Digite um e-mail válido para continuar."); aEls.email.focus(); return; }
+        if (auth.mode === "register"){
+          var name = (aEls.name.value || "").trim();
+          if (name.length < 2){ showError(aEls.error, "Digite seu nome para criar a conta."); aEls.name.focus(); return; }
+          if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)){
+            showError(aEls.error, "A senha precisa de ao menos 8 caracteres, com letras e números."); aEls.pw.focus(); return;
+          }
+          if (pw !== aEls.pw2.value){ showError(aEls.error, "A confirmação não bate com a senha. Confira e tente de novo."); aEls.pw2.focus(); return; }
+          if (auth.accounts[email]){ showError(aEls.error, "Já existe uma conta com esse e-mail nesta sessão. Use a aba Entrar."); return; }
+          aEls.submit.disabled = true;
+          var salt = randomHex(12);
+          hashPassword(salt, pw).then(function(hash){
+            auth.accounts[email] = { name: name, salt: salt, hash: hash };
+            aEls.submit.disabled = false;
+            sendCode(email);
+          });
+        } else {
+          var acct = auth.accounts[email];
+          if (!acct){ showError(aEls.error, "Conta não encontrada nesta sessão. Crie uma conta na aba ao lado — ou confira o e-mail digitado."); return; }
+          aEls.submit.disabled = true;
+          hashPassword(acct.salt, pw).then(function(hash){
+            aEls.submit.disabled = false;
+            if (hash !== acct.hash){ showError(aEls.error, "E-mail ou senha incorretos. Tente novamente."); return; }
+            sendCode(email);
+          });
+        }
+      });
+      /* OTP boxes behaviour */
+      aEls.boxes.forEach(function(box, i){
+        box.addEventListener("input", function(){
+          box.value = box.value.replace(/\D/g, "").slice(-1);
+          if (box.value && i < aEls.boxes.length - 1) aEls.boxes[i + 1].focus();
+        });
+        box.addEventListener("keydown", function(e){
+          if (e.key === "Backspace" && !box.value && i > 0) aEls.boxes[i - 1].focus();
+        });
+        box.addEventListener("paste", function(e){
+          e.preventDefault();
+          var text = ((e.clipboardData || window.clipboardData).getData("text") || "").replace(/\D/g, "").slice(0, 6);
+          text.split("").forEach(function(ch, j){ if (aEls.boxes[j]) aEls.boxes[j].value = ch; });
+          var next = Math.min(text.length, 5);
+          if (aEls.boxes[next]) aEls.boxes[next].focus();
+        });
+      });
+      aEls.otpForm.addEventListener("submit", function(ev){
+        ev.preventDefault();
+        hideError(aEls.otpError);
+        if (!auth.pending){ showError(aEls.otpError, "Nenhum código ativo. Volte ao login e peça um código."); return; }
+        if (Date.now() > auth.pending.expiresAt || !auth.pending.code){
+          showError(aEls.otpError, "O código expirou. Peça um novo em “Reenviar código”."); return;
+        }
+        var typed = aEls.boxes.map(function(b){ return b.value; }).join("");
+        if (typed.length !== 6){ showError(aEls.otpError, "Digite os 6 dígitos do código recebido."); return; }
+        if (typed !== auth.pending.code){
+          auth.pending.attemptsLeft--;
+          aEls.otpAttempts.textContent = String(Math.max(0, auth.pending.attemptsLeft));
+          if (auth.pending.attemptsLeft <= 0){
+            auth.pending.code = null;
+            showError(aEls.otpError, "Tentativas esgotadas. Peça um novo código em “Reenviar código”.");
+          } else {
+            showError(aEls.otpError, "Código incorreto. Confira o e-mail e tente de novo.");
+          }
+          aEls.boxes.forEach(function(b){ b.value = ""; });
+          if (aEls.boxes[0]) aEls.boxes[0].focus();
+          return;
+        }
+        completeAuth();
+      });
+      function completeAuth(){
+        var email = auth.pending.email;
+        var acct = auth.accounts[email];
+        auth.user = { email: email, name: acct ? acct.name : email };
+        auth.verified = true;
+        auth.pending = null;
+        clearInterval(auth.expiryInt); clearInterval(auth.resendInt);
+        aEls.ind2.className = "auth-step done";
+        aEls.ind3.className = "auth-step active";
+        aEls.view.classList.add("hide");
+        aEls.appMain.classList.add("show");
+        aEls.userEmail.textContent = email;
+        aEls.userChip.classList.add("show");
+        setStatus("", "Pronto para começar");
+        if (auth.user.name && auth.user.name !== email){
+          els.hostName.value = auth.user.name;
+          els.joinName.value = auth.user.name;
+        }
+        toast("Bem-vindo ao TelaDesk, " + (auth.user.name || "") + ". Acesso verificado.");
+        window.scrollTo(0, 0);
+      }
+      aEls.btnResend.addEventListener("click", function(){
+        if (!auth.pending && !aEls.otpEmail.textContent) return;
+        var email = auth.pending ? auth.pending.email : aEls.otpEmail.textContent;
+        if (!email) return;
+        auth.pending = { email: email, code: null, expiresAt: 0, attemptsLeft: 0 };
+        sendCode(email);
+      });
+      aEls.btnBack.addEventListener("click", function(){
+        auth.pending = null;
+        clearInterval(auth.expiryInt); clearInterval(auth.resendInt);
+        aEls.step2.style.display = "none";
+        aEls.step1.style.display = "";
+        aEls.ind1.className = "auth-step active";
+        aEls.ind2.className = "auth-step";
+        aEls.pw.value = "";
+      });
+      aEls.btnLogout.addEventListener("click", function(){
+        // Encerra qualquer sessão de tela ativa e apaga a autenticação da memória.
+        if (state.role && !state.ended) endSession(false);
+        teardownPeerOnly();
+        stopLocalTracks();
+        auth.verified = false;
+        auth.user = null;
+        auth.pending = null;
+        clearInterval(auth.expiryInt); clearInterval(auth.resendInt);
+        aEls.userChip.classList.remove("show");
+        aEls.appMain.classList.remove("show");
+        aEls.view.classList.remove("hide");
+        aEls.step2.style.display = "none";
+        aEls.step1.style.display = "";
+        aEls.ind1.className = "auth-step active";
+        aEls.ind2.className = "auth-step";
+        aEls.ind3.className = "auth-step";
+        aEls.pw.value = ""; aEls.pw2.value = "";
+        aEls.boxes.forEach(function(b){ b.value = ""; });
+        setAuthMode("login");
+        setStatus("", "Aguardando login");
+        toast("Você saiu. A sessão foi encerrada — para voltar, faça login e valide um novo código.");
+        window.scrollTo(0, 0);
+      });
+      setAuthMode("login");
+
+      /* ---------- HOST flow ---------- */
+      els.btnStartHost.addEventListener("click", function(){
+        if (!requireAuth()) return;
+        hideError(els.hostError);
+        if (!peerAvailable()){
+          showError(els.hostError, "A biblioteca de conexão não carregou. Verifique sua internet e recarregue a página.");
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+          showError(els.hostError, "Este navegador não permite capturar a tela. Use o Chrome ou Edge em um computador para compartilhar.");
+          return;
+        }
+        var wantMic = toggleOn(els.optMic);
+        var wantSys = toggleOn(els.optSysAudio);
+        if (displayCaptureBlockedByPolicy()){
+          // Nem chama o getDisplayMedia: o navegador rejeitaria na hora com
+          // NotAllowedError e a mensagem antiga culparia a pessoa por um
+          // "cancelamento" que nunca aconteceu.
+          els.hostTips.classList.add("show");
+          showError(els.hostError, "O navegador bloqueou o seletor de tela porque o TelaDesk está aberto dentro de outra página ou app — não foi um cancelamento seu. Abra o TelaDesk direto numa guia do Chrome ou Edge, ou instale o aplicativo (seção “TelaDesk no seu computador”, abaixo), e tente de novo.");
+          els.hostTips.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        els.btnStartHost.disabled = true;
+        els.btnStartHost.textContent = "Abrindo o seletor de tela…";
+
+        captureScreen(wantSys).then(function(screen){
+          state.screenStream = screen;
+          var micPromise = wantMic ? getMic() : Promise.resolve(null);
+          return micPromise.then(function(mic){ return { screen: screen, mic: mic }; });
+        }).then(function(res){
+          state.micStream = res.mic;
+          state.micOn = !!res.mic;
+          var tracks = res.screen.getVideoTracks().slice();
+          res.screen.getAudioTracks().forEach(function(t){ tracks.push(t); });
+          if (res.mic) res.mic.getAudioTracks().forEach(function(t){ tracks.push(t); });
+          state.outStream = new MediaStream(tracks);
+
+          var vt = res.screen.getVideoTracks()[0];
+          if (vt) vt.addEventListener("ended", function(){
+            if (!state.ended) { toast("O compartilhamento da tela foi interrompido pelo navegador."); endSession(false); }
+          });
+
+          state.role = "host";
+          state.myName = (els.hostName.value || "").trim() || "Anfitrião";
+          state.code = genCode();
+          openHostPeer(0);
+        }).catch(function(err){
+          els.btnStartHost.disabled = false;
+          els.btnStartHost.innerHTML = hostBtnHTML;
+          var eName = err && err.name ? err.name : "";
+          var eMsg = err && err.message ? err.message : "";
+          if (eName === "AbortError"){
+            showError(els.hostError, "O seletor de tela foi fechado antes de você escolher uma tela. Clique de novo em “Iniciar compartilhamento” e confirme em “Compartilhar” no seletor.");
+          } else if (eName === "NotAllowedError"){
+            els.hostTips.classList.add("show");
+            if (/permission|system|denied|policy/i.test(eMsg) || isEmbedded()){
+              showError(els.hostError, "O navegador bloqueou a captura de tela — não foi um cancelamento seu, e o seletor pode nem ter aparecido. Siga as orientações abaixo (abrir direto no Chrome/Edge e liberar a gravação de tela nas configurações do sistema) e tente de novo.");
+            } else {
+              showError(els.hostError, "A permissão para compartilhar a tela foi negada. Clique de novo e, no seletor do navegador, escolha uma tela e confirme em “Compartilhar”. Se o seletor não aparecer, siga as orientações abaixo.");
+            }
+          } else if (eName === "NotReadableError"){
+            els.hostTips.classList.add("show");
+            showError(els.hostError, "O sistema não conseguiu ler a tela agora — outro aplicativo pode já estar capturando (Teams, Zoom, OBS). Feche outros compartilhamentos e tente de novo.");
+          } else if (eName === "SecurityError"){
+            showError(els.hostError, "A captura de tela exige uma conexão segura (HTTPS) e uma guia ativa do navegador. Abra o TelaDesk direto no Chrome ou Edge e tente de novo.");
+          } else {
+            showError(els.hostError, "Não foi possível capturar a tela: " + (eMsg || "erro desconhecido") + ".");
+          }
+        });
+      });
+
+      function openHostPeer(attempt){
+        var peer = new window.Peer(PEER_PREFIX + state.code, { debug: 0 });
+        state.peer = peer;
+        var opened = false;
+        peer.on("open", function(){
+          opened = true;
+          enterSessionView("host");
+          applyMicState();
+          els.mainVideo.srcObject = state.outStream;
+          els.mainVideo.muted = true; // don't echo own audio/system sound back
+          setPlaceholder("Sua tela está pronta", "Compartilhe o código " + prettyCode(state.code) + " — assim que a pessoa entrar, ela passa a ver sua tela e o chat conecta.", true);
+          els.placeholder.style.display = "flex";
+          els.mainVideo.style.display = "none";
+          setStatus("waiting", "Aguardando alguém entrar com o código");
+          sysMsg("Sessão criada. Código: " + prettyCode(state.code));
+          toast("Sessão criada — compartilhe o código " + prettyCode(state.code));
+        });
+        peer.on("connection", function(conn){ wireDataConn(conn); });
+        peer.on("call", function(call){
+          // Viewer talkback call (audio). Answer with our mic so conversation is two-way.
+          var answerStream = state.micStream || new MediaStream();
+          call.answer(answerStream);
+          wireCallEvents(call, false);
+        });
+        peer.on("error", function(err){
+          if (err && err.type === "unavailable-id" && attempt < 4 && !opened){
+            state.code = genCode();
+            try { peer.destroy(); } catch(e){}
+            openHostPeer(attempt + 1);
+            return;
+          }
+          if (!opened){
+            els.btnStartHost.disabled = false;
+            els.btnStartHost.innerHTML = hostBtnHTML;
+            showError(els.hostError, peerErrorMessage(err));
+            stopLocalTracks();
+          } else {
+            toast(peerErrorMessage(err));
+          }
+        });
+        peer.on("disconnected", function(){ if (!state.ended) peer.reconnect(); });
+      }
+
+      /* ---------- VIEWER flow ---------- */
+      els.btnJoin.addEventListener("click", function(){
+        if (!requireAuth()) return;
+        hideError(els.joinError);
+        var code = cleanCode(els.joinCode.value);
+        if (code.length !== 6){
+          showError(els.joinError, "Digite o código completo de 6 letras/números que você recebeu.");
+          els.joinCode.focus();
+          return;
+        }
+        if (!peerAvailable()){
+          showError(els.joinError, "A biblioteca de conexão não carregou. Verifique sua internet e recarregue a página.");
+          return;
+        }
+        var wantMic = toggleOn(els.optJoinMic);
+        els.btnJoin.disabled = true;
+        els.btnJoin.textContent = "Conectando…";
+
+        var micPromise = wantMic ? getMic() : Promise.resolve(null);
+        micPromise.then(function(mic){
+          state.micStream = mic;
+          state.micOn = !!mic;
+          state.role = "viewer";
+          state.myName = (els.joinName.value || "").trim() || "Convidado";
+          state.code = code;
+
+          var peer = new window.Peer({ debug: 0 });
+          state.peer = peer;
+          var connected = false;
+
+          peer.on("open", function(){
+            var conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+            wireDataConn(conn);
+            // If the host never answers the data channel, fail with a clear message.
+            setTimeout(function(){
+              if (!connected && !state.ended && !(conn && conn.open)){
+                failJoin("Não foi possível alcançar essa sessão. Confira o código e se o anfitrião ainda está compartilhando.");
+              }
+            }, 12000);
+            conn.on("open", function(){ connected = true; });
+          });
+          peer.on("call", function(call){
+            connected = true;
+            // Answer with mic (talkback) or an empty stream.
+            call.answer(state.micStream || new MediaStream());
+            state.calls[call.peer] = call;
+            wireCallEvents(call, false);
+          });
+          peer.on("error", function(err){
+            if (!connected) failJoin(peerErrorMessage(err));
+            else toast(peerErrorMessage(err));
+          });
+
+          enterSessionView("viewer");
+          applyMicState();
+          els.mainVideo.muted = false;
+          setPlaceholder("Conectando à tela…", "Assim que o anfitrião aceitar a conexão, a tela dele aparece aqui.", true);
+          setStatus("waiting", "Conectando à sessão " + prettyCode(code) + "…");
+          sysMsg("Você entrou na sessão " + prettyCode(code) + ".");
+        });
+      });
+      function failJoin(msg){
+        showError(els.joinError, msg);
+        els.btnJoin.disabled = false;
+        els.btnJoin.innerHTML = "Entrar na sessão";
+        teardownPeerOnly();
+        els.session.classList.remove("show");
+        els.home.classList.remove("hide");
+        setStatus("", "Pronto para começar");
+        if (state.timerInt){ clearInterval(state.timerInt); state.timerInt = null; }
+      }
+
+      /* ---------- session controls ---------- */
+      els.btnCopyCode.addEventListener("click", function(){
+        copyText(state.code, "Código " + prettyCode(state.code) + " copiado.");
+      });
+      els.btnCopyInvite.addEventListener("click", function(){
+        var msg = "Entre na minha sessão do TelaDesk para ver minha tela. Abra o TelaDesk, toque em “Assistir a uma tela” e digite o código: " + prettyCode(state.code);
+        copyText(msg, "Convite copiado — cole no WhatsApp ou onde quiser.");
+      });
+      els.btnMicToggle.addEventListener("click", function(){
+        if (!state.micStream){
+          getMic().then(function(mic){
+            if (!mic) return;
+            state.micStream = mic; state.micOn = true; applyMicState();
+            toast("Microfone ativado. Ele passa a valer nas próximas conexões de áudio desta sessão.");
+          });
+          return;
+        }
+        state.micOn = !state.micOn;
+        applyMicState();
+        toast(state.micOn ? "Microfone ligado." : "Microfone desligado.");
+      });
+      els.btnPauseToggle.addEventListener("click", function(){
+        if (!state.screenStream) return;
+        state.paused = !state.paused;
+        state.screenStream.getVideoTracks().forEach(function(t){ t.enabled = !state.paused; });
+        els.btnPauseToggle.classList.toggle("off", state.paused);
+        els.btnPauseToggle.querySelector("span").textContent = state.paused ? "Retomar tela" : "Pausar tela";
+        setStatus(state.paused ? "waiting" : "live", state.paused ? "Compartilhamento pausado" : (state.viewers > 0 ? "Compartilhando — pessoa assistindo" : "Aguardando alguém entrar com o código"));
+        toast(state.paused ? "Tela pausada — quem assiste vê o último quadro congelado." : "Tela retomada.");
+      });
+      els.btnFullscreen.addEventListener("click", function(){
+        var el = els.stage;
+        if (document.fullscreenElement){ document.exitFullscreen(); return; }
+        if (el.requestFullscreen) el.requestFullscreen().catch(function(){ toast("Tela cheia não disponível neste navegador."); });
+        else if (els.mainVideo.webkitEnterFullscreen) els.mainVideo.webkitEnterFullscreen();
+      });
+      els.btnEnd.addEventListener("click", function(){ endSession(true); });
+
+      function stopLocalTracks(){
+        [state.screenStream, state.micStream].forEach(function(s){
+          if (s) s.getTracks().forEach(function(t){ try { t.stop(); } catch(e){} });
+        });
+        state.screenStream = null; state.micStream = null; state.outStream = null;
+      }
+      function teardownPeerOnly(){
+        for (var k in state.dataConns){ try { state.dataConns[k].close(); } catch(e){} }
+        for (var c in state.calls){ try { state.calls[c].close(); } catch(e){} }
+        state.dataConns = {}; state.calls = {};
+        if (state.peer){ try { state.peer.destroy(); } catch(e){} state.peer = null; }
+      }
+      function endSession(manual){
+        if (state.ended) return;
+        state.ended = true;
+        // let the other side know
+        for (var k in state.dataConns){
+          var c = state.dataConns[k];
+          if (c && c.open){ try { c.send({ type: "bye" }); } catch(e){} }
+        }
+        stopStats();
+        if (state.timerInt){ clearInterval(state.timerInt); state.timerInt = null; }
+        setTimeout(function(){
+          teardownPeerOnly();
+          stopLocalTracks();
+          els.mainVideo.srcObject = null;
+          els.remoteAudio.srcObject = null;
+          els.session.classList.remove("show");
+          els.home.classList.remove("hide");
+          els.liveBadge.classList.remove("show");
+          els.mainVideo.style.display = "";
+          setChatEnabled(false);
+          els.chatLog.innerHTML = "";
+          var empty = document.createElement("p");
+          empty.className = "chat-empty"; empty.id = "chatEmpty";
+          empty.textContent = "As mensagens trocadas aqui vão direto para a outra pessoa, sem passar por servidor.";
+          els.chatLog.appendChild(empty);
+          els.chatEmpty = empty;
+          els.btnStartHost.disabled = false;
+          els.btnStartHost.innerHTML = hostBtnHTML;
+          els.btnJoin.disabled = false;
+          els.btnJoin.innerHTML = "Entrar na sessão";
+          state.role = null; state.viewers = 0; updateViewerCount();
+          state.paused = false; state.ended = false;
+          els.btnPauseToggle.classList.remove("off");
+          els.btnPauseToggle.querySelector("span").textContent = "Pausar tela";
+          els.netChip.style.display = "none";
+          setStatus("", "Pronto para começar");
+          if (manual) toast("Sessão encerrada.");
+          window.scrollTo(0, 0);
+        }, manual ? 60 : 60);
+      }
+
+      /* host preview: show own screen behind placeholder only after a viewer joins?
+         Simpler: host sees own screen live in the stage as soon as session starts. */
+      var hostPreviewTimer = setInterval(function(){
+        if (state.role === "host" && state.viewers > 0 && els.mainVideo.style.display === "none"){
+          els.mainVideo.style.display = "";
+          setPlaceholder("", "", false);
+          els.liveBadge.classList.add("show");
+          attachMainStream(state.outStream);
+          els.mainVideo.muted = true;
+        }
+      }, 600);
+
+      /* ---------- install as desktop app (Windows / macOS) ---------- */
+      var deferredInstallPrompt = null;
+      window.addEventListener("beforeinstallprompt", function(e){
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        var hint = $("installHint");
+        if (hint) hint.textContent = "Seu navegador liberou a instalação — clique no botão acima e confirme em “Instalar”.";
+      });
+      var btnInstallApp = $("btnInstallApp");
+      if (btnInstallApp){
+        btnInstallApp.addEventListener("click", function(){
+          if (deferredInstallPrompt){
+            deferredInstallPrompt.prompt();
+            deferredInstallPrompt.userChoice.then(function(choice){
+              deferredInstallPrompt = null;
+              toast(choice && choice.outcome === "accepted"
+                ? "TelaDesk instalado — procure o ícone no menu Iniciar, área de trabalho ou Dock."
+                : "Instalação fechada. Quando quiser, use o menu do navegador conforme os passos acima.");
+            }).catch(function(){ deferredInstallPrompt = null; });
+            return;
+          }
+          // Sem prompt nativo (Safari/Firefox ou critério do navegador):
+          // destaca o cartão do sistema da pessoa e rola até os passos.
+          var ua = (navigator.userAgent || "") + " " + (navigator.platform || "");
+          var isMac = /Mac|iPhone|iPad/i.test(ua) && !/Windows/i.test(ua);
+          var card = $(isMac ? "dlMac" : "dlWin");
+          var other = $(isMac ? "dlWin" : "dlMac");
+          if (other) other.classList.remove("highlight");
+          if (card){
+            card.classList.add("highlight");
+            card.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          toast(isMac
+            ? "No macOS: Chrome ⋮ → Salvar e compartilhar → Instalar página como app (ou Safari → Arquivo → Adicionar ao Dock)."
+            : "No Windows: Edge ⋯ → Aplicativos → Instalar o TelaDesk (ou Chrome ⋮ → Salvar e compartilhar → Instalar página como app).");
+        });
+      }
+
+      window.addEventListener("beforeunload", function(){
+        teardownPeerOnly();
+        stopLocalTracks();
+      });
+    })();
+    </script>
+  </body>
+</html>

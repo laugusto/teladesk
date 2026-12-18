@@ -32,15 +32,17 @@ function getTransporter() {
 }
 
 /**
- * Envia o código de verificação de 6 dígitos para o e-mail informado.
+ * Envia o código de 6 dígitos (verificação ou recuperação) para o e-mail.
  * @returns {Promise<{configured: boolean, sent?: boolean, error?: string}>}
  */
-async function sendVerificationCode(email, code) {
+async function sendCode(email, code, purpose) {
+  const isReset = purpose === 'reset';
+  const label = isReset ? 'recuperação de senha' : 'verificação';
   if (!isConfigured()) {
     // Modo fallback de desenvolvimento: só no log do servidor.
     console.log(
       `[mailer] E-mail NÃO configurado (GMAIL_USER/GMAIL_APP_PASSWORD ausentes). ` +
-      `Código de verificação para ${email}: ${code} (válido por 10 minutos)`,
+      `Código de ${label} para ${email}: ${code} (válido por 10 minutos)`,
     );
     return { configured: false, sent: false };
   }
@@ -49,14 +51,14 @@ async function sendVerificationCode(email, code) {
     await getTransporter().sendMail({
       from: `"TelaDesk" <${process.env.GMAIL_USER}>`,
       to: email,
-      subject: 'TelaDesk — seu código de verificação',
+      subject: isReset ? 'TelaDesk — código para recuperar sua senha' : 'TelaDesk — seu código de verificação',
       text:
-        `Olá!\n\nSeu código de verificação do TelaDesk é: ${code}\n\n` +
+        `Olá!\n\nSeu código de ${label} do TelaDesk é: ${code}\n\n` +
         `Ele expira em 10 minutos. Se você não pediu este código, ignore este e-mail.\n\n` +
         `— Equipe TelaDesk`,
       html:
         `<p>Olá!</p>` +
-        `<p>Seu código de verificação do TelaDesk é:</p>` +
+        `<p>Seu código de ${label} do TelaDesk é:</p>` +
         `<p style="font-size: 28px; font-weight: bold; letter-spacing: 6px;">${code}</p>` +
         `<p>Ele expira em 10 minutos. Se você não pediu este código, ignore este e-mail.</p>` +
         `<p>— Equipe TelaDesk</p>`,
@@ -68,4 +70,12 @@ async function sendVerificationCode(email, code) {
   }
 }
 
-module.exports = { sendVerificationCode, isConfigured };
+function sendVerificationCode(email, code) {
+  return sendCode(email, code, 'verify');
+}
+
+function sendPasswordResetCode(email, code) {
+  return sendCode(email, code, 'reset');
+}
+
+module.exports = { sendVerificationCode, sendPasswordResetCode, isConfigured };

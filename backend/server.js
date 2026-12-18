@@ -18,6 +18,7 @@ const { migrate } = require('./migrate');
 const {
   sendVerificationCode,
   sendPasswordResetCode,
+  sendPasswordChangedConfirmation,
   isConfigured: mailConfigured,
 } = require('./mailer');
 
@@ -472,6 +473,30 @@ app.post(
     } finally {
       client.release();
     }
+
+    // Confirmação por e-mail (best-effort): disparada após o COMMIT, sem
+    // bloquear a resposta. Falha no envio NÃO desfaz nem quebra a
+    // redefinição — fica só no log do servidor, sem dados sensíveis.
+    Promise.resolve()
+      .then(() => sendPasswordChangedConfirmation(cleanEmail))
+      .then((result) => {
+        if (result && result.sent) {
+          console.log(
+            `[auth] e-mail de confirmação de senha alterada enviado para ${cleanEmail}`,
+          );
+        } else {
+          console.warn(
+            '[auth] e-mail de confirmação de senha alterada não enviado para ' +
+              `${cleanEmail} (configured=${Boolean(result && result.configured)})`,
+          );
+        }
+      })
+      .catch((err) => {
+        console.error(
+          '[auth] falha ao enviar e-mail de confirmação de senha alterada:',
+          err && err.message ? err.message : 'erro desconhecido',
+        );
+      });
 
     return res.json({
       message: 'Senha redefinida com sucesso. Faça login com a nova senha.',

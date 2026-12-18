@@ -538,10 +538,14 @@
                 <input class="text-input" id="authPassword2" type="password" placeholder="Repita a senha" autocomplete="new-password" style="display:none" />
               </div>
               <div class="error-box" id="authError" role="alert"></div>
+              <p class="hint" id="authSuccess" role="status" style="display:none;color:var(--accent-strong)"></p>
               <button type="submit" class="btn btn-primary btn-block" id="btnAuthSubmit">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
                 <span id="btnAuthSubmitText">Entrar e receber o código</span>
               </button>
+              <div class="auth-links" id="forgotWrap" style="justify-content:center">
+                <button type="button" class="link-btn" id="btnForgot">Esqueci minha senha</button>
+              </div>
               <p class="hint" style="text-align:center">Ao continuar, um código de 6 dígitos é enviado ao e-mail informado. Depois de verificado, sua sessão fica salva neste navegador por até 1 dia — use Sair para encerrar.</p>
             </form>
           </div>
@@ -579,6 +583,57 @@
               <div class="auth-links">
                 <button type="button" class="link-btn" id="btnBackToLogin">← Voltar ao login</button>
                 <button type="button" class="link-btn" id="btnResend" disabled><span id="resendLabel">Reenviar código</span> <span id="resendWrap">(<span id="resendCountdown">30</span>s)</span></button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step: esqueci minha senha (e-mail -> código + nova senha) -->
+          <div id="authStepForgot" style="display:none">
+            <h2>Recuperar senha</h2>
+            <p class="sub">Informe o e-mail da sua conta. Se ele estiver cadastrado e verificado, enviamos um código de recuperação de 6 dígitos — ele vale por <strong>10 minutos</strong> e por no máximo <strong>5 tentativas</strong>.</p>
+            <form class="auth-form" id="forgotForm" style="margin-top:18px" novalidate>
+              <div>
+                <label class="field" for="forgotEmail">E-mail</label>
+                <input class="text-input" id="forgotEmail" type="email" placeholder="voce@exemplo.com" autocomplete="email" inputmode="email" required />
+              </div>
+              <div class="error-box" id="forgotError" role="alert"></div>
+              <button type="submit" class="btn btn-primary btn-block" id="btnForgotSubmit">
+                <span>Enviar código de recuperação</span>
+              </button>
+              <div class="auth-links">
+                <button type="button" class="link-btn" id="btnForgotBack">← Voltar ao login</button>
+              </div>
+            </form>
+            <form class="auth-form" id="resetForm" style="margin-top:18px;display:none" novalidate>
+              <p class="sub">Se o e-mail <strong id="resetEmailLabel"></strong> estiver cadastrado e verificado, o código de recuperação foi enviado. Digite o código e escolha a nova senha.</p>
+              <div>
+                <label class="field" id="resetOtpLabel">Código de recuperação</label>
+                <div class="otp-row" role="group" aria-labelledby="resetOtpLabel">
+                  <input class="otp-box" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="Dígito 1 do código de recuperação" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 2 do código de recuperação" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 3 do código de recuperação" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 4 do código de recuperação" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 5 do código de recuperação" />
+                  <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 6 do código de recuperação" />
+                </div>
+              </div>
+              <p class="hint">Expira em <strong id="resetCountdown">10:00</strong> · Tentativas restantes: <strong id="resetAttempts">5</strong></p>
+              <div>
+                <label class="field" for="resetPassword">Nova senha</label>
+                <input class="text-input" id="resetPassword" type="password" placeholder="Mínimo 8 caracteres, com letra e número" autocomplete="new-password" required />
+                <p class="hint" style="margin-top:6px">Use ao menos 8 caracteres, misturando letras e números.</p>
+              </div>
+              <div>
+                <label class="field" for="resetPassword2">Confirmar nova senha</label>
+                <input class="text-input" id="resetPassword2" type="password" placeholder="Repita a nova senha" autocomplete="new-password" required />
+              </div>
+              <div class="error-box" id="resetError" role="alert"></div>
+              <button type="submit" class="btn btn-primary btn-block" id="btnResetSubmit">
+                <span>Redefinir senha</span>
+              </button>
+              <div class="auth-links">
+                <button type="button" class="link-btn" id="btnResetBack">← Voltar ao login</button>
+                <button type="button" class="link-btn" id="btnResetResend" disabled><span>Reenviar código</span> <span id="resetResendWrap">(<span id="resetResendCountdown">30</span>s)</span></button>
               </div>
             </form>
           </div>
@@ -1250,7 +1305,10 @@
         user: null,       // { id, nome, email }
         verified: false,
         expiryInt: null,
-        resendInt: null
+        resendInt: null,
+        reset: null,      // { email, expiresAt, attemptsLeft } recuperação de senha
+        resetExpiryInt: null,
+        resetResendInt: null
       };
       var aEls = {
         view: $("view-auth"), appMain: $("appMain"),
@@ -1267,7 +1325,15 @@
         otpError: $("otpError"), otpCountdown: $("otpCountdown"), otpAttempts: $("otpAttempts"),
         btnResend: $("btnResend"), resendCountdown: $("resendCountdown"), btnBack: $("btnBackToLogin"),
         userChip: $("userChip"), userEmail: $("userEmail"), btnLogout: $("btnLogout"),
-        boxes: Array.prototype.slice.call(document.querySelectorAll(".otp-box"))
+        forgotWrap: $("forgotWrap"), btnForgot: $("btnForgot"), authSuccess: $("authSuccess"),
+        stepForgot: $("authStepForgot"), forgotForm: $("forgotForm"), forgotEmail: $("forgotEmail"),
+        forgotError: $("forgotError"), btnForgotSubmit: $("btnForgotSubmit"), btnForgotBack: $("btnForgotBack"),
+        resetForm: $("resetForm"), resetEmailLabel: $("resetEmailLabel"),
+        resetPassword: $("resetPassword"), resetPassword2: $("resetPassword2"),
+        resetError: $("resetError"), btnResetSubmit: $("btnResetSubmit"), btnResetBack: $("btnResetBack"),
+        btnResetResend: $("btnResetResend"), resetCountdown: $("resetCountdown"), resetAttempts: $("resetAttempts"),
+        boxes: Array.prototype.slice.call(document.querySelectorAll("#otpForm .otp-box")),
+        resetBoxes: Array.prototype.slice.call(document.querySelectorAll("#resetForm .otp-box"))
       };
       function requireAuth(){
         if (auth.verified && auth.user) return true;
@@ -1298,6 +1364,7 @@
         aEls.pw.setAttribute("autocomplete", reg ? "new-password" : "current-password");
         aEls.submitText.textContent = reg ? "Criar conta e receber o código" : "Entrar e receber o código";
         $("authTitle").textContent = reg ? "Criar sua conta" : "Entrar no TelaDesk";
+        aEls.forgotWrap.style.display = reg ? "none" : "";
         hideError(aEls.error);
       }
       aEls.tabLogin.addEventListener("click", function(){ setAuthMode("login"); });
@@ -1435,23 +1502,27 @@
           });
         }
       });
-      /* OTP boxes behaviour */
-      aEls.boxes.forEach(function(box, i){
-        box.addEventListener("input", function(){
-          box.value = box.value.replace(/\D/g, "").slice(-1);
-          if (box.value && i < aEls.boxes.length - 1) aEls.boxes[i + 1].focus();
+      /* OTP boxes behaviour (verificação e recuperação) */
+      function bindOtpBoxes(boxes){
+        boxes.forEach(function(box, i){
+          box.addEventListener("input", function(){
+            box.value = box.value.replace(/\D/g, "").slice(-1);
+            if (box.value && i < boxes.length - 1) boxes[i + 1].focus();
+          });
+          box.addEventListener("keydown", function(e){
+            if (e.key === "Backspace" && !box.value && i > 0) boxes[i - 1].focus();
+          });
+          box.addEventListener("paste", function(e){
+            e.preventDefault();
+            var text = ((e.clipboardData || window.clipboardData).getData("text") || "").replace(/\D/g, "").slice(0, 6);
+            text.split("").forEach(function(ch, j){ if (boxes[j]) boxes[j].value = ch; });
+            var next = Math.min(text.length, 5);
+            if (boxes[next]) boxes[next].focus();
+          });
         });
-        box.addEventListener("keydown", function(e){
-          if (e.key === "Backspace" && !box.value && i > 0) aEls.boxes[i - 1].focus();
-        });
-        box.addEventListener("paste", function(e){
-          e.preventDefault();
-          var text = ((e.clipboardData || window.clipboardData).getData("text") || "").replace(/\D/g, "").slice(0, 6);
-          text.split("").forEach(function(ch, j){ if (aEls.boxes[j]) aEls.boxes[j].value = ch; });
-          var next = Math.min(text.length, 5);
-          if (aEls.boxes[next]) aEls.boxes[next].focus();
-        });
-      });
+      }
+      bindOtpBoxes(aEls.boxes);
+      bindOtpBoxes(aEls.resetBoxes);
       aEls.otpForm.addEventListener("submit", function(ev){
         ev.preventDefault();
         hideError(aEls.otpError);
@@ -1500,6 +1571,156 @@
           showError(aEls.otpError, err.message || "Não foi possível reenviar o código. Tente novamente.");
         });
       });
+      /* ---------- esqueci minha senha ----------
+         POST /auth/forgot-password { email } (resposta genérica) e
+         POST /auth/reset-password { email, code, novaSenha }. */
+      function startResetTimers(){
+        clearInterval(auth.resetExpiryInt); clearInterval(auth.resetResendInt);
+        var tick = function(){
+          if (!auth.reset) return;
+          var left = Math.max(0, auth.reset.expiresAt - Date.now());
+          aEls.resetCountdown.textContent = fmtTime(left);
+          if (left <= 0){
+            clearInterval(auth.resetExpiryInt);
+            showError(aEls.resetError, "O código expirou. Peça um novo em “Reenviar código”.");
+          }
+        };
+        tick();
+        auth.resetExpiryInt = setInterval(tick, 500);
+        var resendLeft = 30;
+        aEls.btnResetResend.disabled = true;
+        $("resetResendWrap").style.display = "";
+        $("resetResendCountdown").textContent = String(resendLeft);
+        auth.resetResendInt = setInterval(function(){
+          resendLeft--;
+          if (resendLeft <= 0){
+            clearInterval(auth.resetResendInt);
+            aEls.btnResetResend.disabled = false;
+            $("resetResendWrap").style.display = "none";
+          } else $("resetResendCountdown").textContent = String(resendLeft);
+        }, 1000);
+      }
+      function goToResetStep(email){
+        auth.reset = { email: email, expiresAt: Date.now() + 10 * 60 * 1000, attemptsLeft: 5 };
+        aEls.resetEmailLabel.textContent = email;
+        aEls.resetAttempts.textContent = "5";
+        hideError(aEls.resetError);
+        aEls.resetBoxes.forEach(function(b){ b.value = ""; });
+        aEls.resetPassword.value = ""; aEls.resetPassword2.value = "";
+        aEls.forgotForm.style.display = "none";
+        aEls.resetForm.style.display = "";
+        startResetTimers();
+        if (aEls.resetBoxes[0]) aEls.resetBoxes[0].focus();
+      }
+      function backToLoginFromForgot(){
+        auth.reset = null;
+        clearInterval(auth.resetExpiryInt); clearInterval(auth.resetResendInt);
+        aEls.stepForgot.style.display = "none";
+        aEls.step2.style.display = "none";
+        aEls.step1.style.display = "";
+        aEls.ind1.className = "auth-step active";
+        aEls.ind2.className = "auth-step";
+        setAuthMode("login");
+      }
+      aEls.btnForgot.addEventListener("click", function(){
+        hideError(aEls.error);
+        aEls.authSuccess.style.display = "none";
+        aEls.forgotEmail.value = (aEls.email.value || "").trim();
+        hideError(aEls.forgotError);
+        aEls.forgotForm.style.display = "";
+        aEls.resetForm.style.display = "none";
+        aEls.step1.style.display = "none";
+        aEls.step2.style.display = "none";
+        aEls.stepForgot.style.display = "";
+        aEls.ind1.className = "auth-step active";
+        aEls.ind2.className = "auth-step";
+        aEls.forgotEmail.focus();
+      });
+      aEls.btnForgotBack.addEventListener("click", backToLoginFromForgot);
+      aEls.btnResetBack.addEventListener("click", backToLoginFromForgot);
+      aEls.forgotForm.addEventListener("submit", function(ev){
+        ev.preventDefault();
+        hideError(aEls.forgotError);
+        if (backendUp === false){
+          showError(aEls.forgotError, "Não foi possível conectar ao servidor de autenticação. Verifique sua conexão e tente novamente.");
+          initAuth();
+          return;
+        }
+        var email = (aEls.forgotEmail.value || "").trim().toLowerCase();
+        if (!validEmail(email)){ showError(aEls.forgotError, "Digite um e-mail válido para continuar."); aEls.forgotEmail.focus(); return; }
+        aEls.btnForgotSubmit.disabled = true;
+        api("/auth/forgot-password", { method: "POST", body: { email: email } }).then(function(data){
+          aEls.btnForgotSubmit.disabled = false;
+          goToResetStep(email);
+          toast((data && data.message) || "Se o e-mail estiver cadastrado e verificado, enviamos um código de recuperação.");
+        }).catch(function(err){
+          aEls.btnForgotSubmit.disabled = false;
+          showError(aEls.forgotError, err.message || "Não foi possível pedir o código de recuperação. Tente novamente.");
+        });
+      });
+      aEls.btnResetResend.addEventListener("click", function(){
+        if (!auth.reset) return;
+        var email = auth.reset.email;
+        aEls.btnResetResend.disabled = true;
+        api("/auth/forgot-password", { method: "POST", body: { email: email } }).then(function(){
+          if (auth.reset){
+            auth.reset.expiresAt = Date.now() + 10 * 60 * 1000;
+            auth.reset.attemptsLeft = 5;
+            aEls.resetAttempts.textContent = "5";
+          }
+          hideError(aEls.resetError);
+          aEls.resetBoxes.forEach(function(b){ b.value = ""; });
+          startResetTimers();
+          toast("Se o e-mail estiver cadastrado e verificado, um novo código de recuperação foi enviado.");
+        }).catch(function(err){
+          aEls.btnResetResend.disabled = false;
+          showError(aEls.resetError, err.message || "Não foi possível reenviar o código. Tente novamente.");
+        });
+      });
+      aEls.resetForm.addEventListener("submit", function(ev){
+        ev.preventDefault();
+        hideError(aEls.resetError);
+        if (!auth.reset){ showError(aEls.resetError, "Nenhum código ativo. Volte e peça um código de recuperação."); return; }
+        if (Date.now() > auth.reset.expiresAt){
+          showError(aEls.resetError, "O código expirou. Peça um novo em “Reenviar código”."); return;
+        }
+        var typed = aEls.resetBoxes.map(function(b){ return b.value; }).join("");
+        if (typed.length !== 6){ showError(aEls.resetError, "Digite os 6 dígitos do código recebido."); return; }
+        var pw = aEls.resetPassword.value || "";
+        if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)){
+          showError(aEls.resetError, "A nova senha precisa de ao menos 8 caracteres, com letras e números."); aEls.resetPassword.focus(); return;
+        }
+        if (pw !== aEls.resetPassword2.value){
+          showError(aEls.resetError, "A confirmação não bate com a nova senha. Confira e tente de novo."); aEls.resetPassword2.focus(); return;
+        }
+        var email = auth.reset.email;
+        aEls.btnResetSubmit.disabled = true;
+        api("/auth/reset-password", { method: "POST", body: { email: email, code: typed, novaSenha: pw } }).then(function(data){
+          aEls.btnResetSubmit.disabled = false;
+          backToLoginFromForgot();
+          aEls.email.value = email;
+          aEls.pw.value = "";
+          aEls.authSuccess.textContent = (data && data.message) || "Senha redefinida com sucesso. Faça login com a nova senha.";
+          aEls.authSuccess.style.display = "";
+          toast("Senha redefinida com sucesso. Faça login com a nova senha.");
+          aEls.pw.focus();
+        }).catch(function(err){
+          aEls.btnResetSubmit.disabled = false;
+          if (err.status === 400 || err.status === 429){
+            var m = /Restam (\d+) tentativa/.exec(err.message || "");
+            if (m) aEls.resetAttempts.textContent = m[1];
+            else if (/Código incorreto/.test(err.message || "") && auth.reset){
+              auth.reset.attemptsLeft = Math.max(0, auth.reset.attemptsLeft - 1);
+              aEls.resetAttempts.textContent = String(auth.reset.attemptsLeft);
+            }
+            if (/Código incorreto/.test(err.message || "")){
+              aEls.resetBoxes.forEach(function(b){ b.value = ""; });
+              if (aEls.resetBoxes[0]) aEls.resetBoxes[0].focus();
+            }
+          }
+          showError(aEls.resetError, err.message || "Não foi possível redefinir a senha. Tente novamente.");
+        });
+      });
       aEls.btnBack.addEventListener("click", function(){
         auth.pending = null;
         clearInterval(auth.expiryInt); clearInterval(auth.resendInt);
@@ -1528,6 +1749,9 @@
         aEls.appMain.classList.remove("show");
         aEls.view.classList.remove("hide");
         aEls.step2.style.display = "none";
+        aEls.stepForgot.style.display = "none";
+        auth.reset = null;
+        clearInterval(auth.resetExpiryInt); clearInterval(auth.resetResendInt);
         aEls.step1.style.display = "";
         aEls.ind1.className = "auth-step active";
         aEls.ind2.className = "auth-step";

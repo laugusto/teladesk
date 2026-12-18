@@ -15,9 +15,17 @@ const rateLimit = require('express-rate-limit');
 
 const { pool } = require('./db');
 const { migrate } = require('./migrate');
-const { sendVerificationCode, isConfigured: mailConfigured } = require('./mailer');
+const {
+  sendVerificationCode,
+  sendPasswordResetCode,
+  isConfigured: mailConfigured,
+} = require('./mailer');
 
 const app = express();
+// Atrás do proxy do Coolify (Traefik): confiar em 1 salto para o
+// express-rate-limit enxergar o IP real via X-Forwarded-For sem erro
+// de validação (ERR_ERL_UNEXPECTED_X_FORWARDED_FOR).
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3000);
 
 // ---------------------------------------------------------------------------
@@ -119,6 +127,16 @@ function normalizeEmail(email) {
   return email.trim().toLowerCase();
 }
 
+// Regra da nova senha na recuperação: mín. 8 caracteres, com letras e números.
+function isValidNewPassword(senha) {
+  return (
+    typeof senha === 'string' &&
+    senha.length >= 8 &&
+    /[A-Za-zÀ-ÖØ-öø-ÿ]/.test(senha) &&
+    /\d/.test(senha)
+  );
+}
+
 function generateCode() {
   // Código numérico de 6 dígitos (100000–999999).
   return String(crypto.randomInt(100000, 1000000));
@@ -140,24 +158,83 @@ function asyncHandler(fn) {
 // Lógica de códigos de verificação
 // ---------------------------------------------------------------------------
 
-async function issueCode(userId, email) {
-  // Invalida códigos anteriores ainda não usados deste e-mail.
+// purpose: 'verify' (verificação de e-mail) ou 'reset' (recuperação de
+// senha). Um código só vale para a finalidade para a qual foi emitido:
+// verify-code só aceita 'verify' e reset-password só aceita 'reset'.
+async function issueCode(userId, email, purpose = 'verify') {
+  // Invalida códigos anteriores ainda não usados deste e-mail e finalidade.
   await pool.query(
-    'UPDATE verification_codes SET used_at = now() WHERE email = $1 AND used_at IS NULL',
-    [email],
+    `UPDATE verification_codes SET used_at = now()
+     WHERE email = $1 AND purpose = $2 AND used_at IS NULL`,
+    [email, purpose],
   );
 
   const code = generateCode();
   const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000);
 
   await pool.query(
-    `INSERT INTO verification_codes (user_id, email, code_hash, expires_at)
-     VALUES ($1, $2, $3, $4)`,
-    [userId, email, hashValue(code), expiresAt],
+    `INSERT INTO verification_codes (user_id, email, code_hash, expires_at, purpose)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [userId, email, hashValue(code), expiresAt, purpose],
   );
 
-  const result = await sendVerificationCode(email, code);
+  const result =
+    purpose === 'reset'
+      ? await sendPasswordResetCode(email, code)
+      : await sendVerificationCode(email, code);
   return result;
+}
+
+// Busca o código mais recente de uma finalidade e valida uso/expiração/
+// tentativas/hash. Devolve { record } ou { status, error }.
+async function checkCode(email, code, purpose) {
+  const found = await pool.query(
+    `SELECT id, user_id, code_hash, expires_at, attempts, used_at
+     FROM verification_codes
+     WHERE email = $1 AND purpose = $2
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [email, purpose],
+  );
+
+  if (found.rows.length === 0) {
+    return { status: 400, error: 'Nenhum código encontrado para este e-mail. Peça um novo código.' };
+  }
+
+  const record = found.rows[0];
+
+  if (record.used_at) {
+    return { status: 400, error: 'Este código já foi usado. Peça um novo código.' };
+  }
+  if (new Date(record.expires_at) < new Date()) {
+    return { status: 400, error: 'Código expirado. Peça um novo código.' };
+  }
+  if (record.attempts >= CODE_MAX_ATTEMPTS) {
+    return { status: 429, error: 'Muitas tentativas com este código. Peça um novo código.' };
+  }
+
+  // Compara em tempo constante para não vazar informação por timing.
+  const expected = Buffer.from(record.code_hash, 'hex');
+  const actual = Buffer.from(hashValue(code), 'hex');
+  const matches =
+    expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+
+  if (!matches) {
+    const updated = await pool.query(
+      'UPDATE verification_codes SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
+      [record.id],
+    );
+    const remaining = CODE_MAX_ATTEMPTS - updated.rows[0].attempts;
+    return {
+      status: 400,
+      error:
+        remaining > 0
+          ? `Código incorreto. Restam ${remaining} tentativa(s).`
+          : 'Código incorreto. Limite de tentativas atingido — peça um novo código.',
+    };
+  }
+
+  return { record };
 }
 
 // ---------------------------------------------------------------------------
@@ -270,50 +347,12 @@ app.post(
     const cleanEmail = normalizeEmail(email);
     const cleanCode = code.trim();
 
-    const found = await pool.query(
-      `SELECT id, user_id, code_hash, expires_at, attempts, used_at
-       FROM verification_codes
-       WHERE email = $1
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [cleanEmail],
-    );
-
-    if (found.rows.length === 0) {
-      return res.status(400).json({ error: 'Nenhum código encontrado para este e-mail. Peça um novo código.' });
+    // Só códigos de verificação ('verify'); código de recuperação não serve aqui.
+    const checked = await checkCode(cleanEmail, cleanCode, 'verify');
+    if (!checked.record) {
+      return res.status(checked.status).json({ error: checked.error });
     }
-
-    const record = found.rows[0];
-
-    if (record.used_at) {
-      return res.status(400).json({ error: 'Este código já foi usado. Peça um novo código.' });
-    }
-    if (new Date(record.expires_at) < new Date()) {
-      return res.status(400).json({ error: 'Código expirado. Peça um novo código.' });
-    }
-    if (record.attempts >= CODE_MAX_ATTEMPTS) {
-      return res.status(429).json({ error: 'Muitas tentativas com este código. Peça um novo código.' });
-    }
-
-    // Compara em tempo constante para não vazar informação por timing.
-    const expected = Buffer.from(record.code_hash, 'hex');
-    const actual = Buffer.from(hashValue(cleanCode), 'hex');
-    const matches =
-      expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-
-    if (!matches) {
-      const updated = await pool.query(
-        'UPDATE verification_codes SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
-        [record.id],
-      );
-      const remaining = CODE_MAX_ATTEMPTS - updated.rows[0].attempts;
-      return res.status(400).json({
-        error:
-          remaining > 0
-            ? `Código incorreto. Restam ${remaining} tentativa(s).`
-            : 'Código incorreto. Limite de tentativas atingido — peça um novo código.',
-      });
-    }
+    const record = checked.record;
 
     await pool.query('UPDATE verification_codes SET used_at = now() WHERE id = $1', [record.id]);
     await pool.query(
@@ -322,6 +361,121 @@ app.post(
     );
 
     return res.json({ message: 'E-mail verificado com sucesso. Você já pode fazer login.' });
+  }),
+);
+
+// POST /auth/forgot-password { email }
+// Resposta genérica idêntica exista ou não a conta (não vaza existência).
+// Só envia código se a conta existir E estiver verificada: conta não
+// verificada ainda não fez login, então o caminho dela é o código de
+// verificação (send-code), não a recuperação de senha.
+app.post(
+  '/auth/forgot-password',
+  authLimiter,
+  sendCodeLimiter,
+  asyncHandler(async (req, res) => {
+    const { email } = req.body || {};
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Informe um e-mail válido.' });
+    }
+
+    const cleanEmail = normalizeEmail(email);
+    const found = await pool.query(
+      'SELECT id, verified_at FROM users WHERE email = $1',
+      [cleanEmail],
+    );
+
+    if (found.rows.length > 0 && found.rows[0].verified_at) {
+      await issueCode(found.rows[0].id, cleanEmail, 'reset');
+    }
+
+    return res.json({
+      message:
+        'Se o e-mail estiver cadastrado e verificado, enviamos um código de recuperação de 6 dígitos (válido por 10 minutos).',
+    });
+  }),
+);
+
+// POST /auth/reset-password { email, code, novaSenha }
+// (aceita também password/senha como alias de novaSenha)
+// Valida o código 'reset' (hash, expiração, tentativas, uso único), troca
+// a senha (bcrypt) e invalida TODAS as sessões do usuário.
+app.post(
+  '/auth/reset-password',
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const { email, code } = body;
+    const novaSenha = body.novaSenha ?? body.password ?? body.senha;
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Informe um e-mail válido.' });
+    }
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
+      return res.status(400).json({ error: 'Informe o código de 6 dígitos.' });
+    }
+    if (!isValidNewPassword(novaSenha)) {
+      return res.status(400).json({
+        error: 'A nova senha deve ter ao menos 8 caracteres, com letras e números.',
+      });
+    }
+
+    const cleanEmail = normalizeEmail(email);
+    const cleanCode = code.trim();
+
+    // Só códigos de recuperação ('reset'); código de verificação não serve aqui.
+    const checked = await checkCode(cleanEmail, cleanCode, 'reset');
+    if (!checked.record) {
+      return res.status(checked.status).json({ error: checked.error });
+    }
+    const record = checked.record;
+
+    const userFound = await pool.query(
+      'SELECT id, verified_at FROM users WHERE id = $1',
+      [record.user_id],
+    );
+    if (userFound.rows.length === 0 || !userFound.rows[0].verified_at) {
+      return res.status(400).json({ error: 'Não foi possível redefinir a senha. Peça um novo código.' });
+    }
+
+    const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Uso único: só marca como usado se ainda estiver livre.
+      const used = await client.query(
+        'UPDATE verification_codes SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id',
+        [record.id],
+      );
+      if (used.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Este código já foi usado. Peça um novo código.' });
+      }
+      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+        passwordHash,
+        record.user_id,
+      ]);
+      // Invalida qualquer outro código de recuperação pendente.
+      await client.query(
+        `UPDATE verification_codes SET used_at = now()
+         WHERE user_id = $1 AND purpose = 'reset' AND used_at IS NULL`,
+        [record.user_id],
+      );
+      // Invalida TODAS as sessões existentes do usuário.
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [record.user_id]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    return res.json({
+      message: 'Senha redefinida com sucesso. Faça login com a nova senha.',
+    });
   }),
 );
 

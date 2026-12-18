@@ -1905,7 +1905,7 @@
 <style>
 .hero-art img{object-position:center 55%!important}
 @media(max-width:640px){.hero-art img{object-position:center 48%!important}}
-#td-pointer{position:absolute;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s;transform:translate(-2px,-2px);will-change:left,top}
+#td-pointer{position:absolute;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s,left .05s linear,top .05s linear;transform:translate(-2px,-2px);will-change:left,top}
 #td-pointer .td-arrow{width:22px;height:22px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
 #td-pointer .td-name{display:inline-block;margin-left:14px;margin-top:-4px;background:#7c3aed;color:#fff;font:700 11px/1.5 system-ui,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:top}
 #td-pointer.host .td-name{background:#ea580c}
@@ -2013,8 +2013,8 @@ function ensureUI(){
   s.addEventListener("keydown",function(ev){
     if(role!=="viewer"||controlState!=="controlling") return;
     ev.preventDefault();
-    if(ev.key&&ev.key.length===1&&!ev.ctrlKey&&!ev.metaKey) sendInput({type:"text",text:ev.key});
-    else sendInput({type:"key",key:ev.key});
+    if(ev.key&&ev.key.length===1&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey) sendInput({type:"text",text:ev.key});
+    else{var mods=[];if(ev.ctrlKey)mods.push("ctrl");if(ev.metaKey)mods.push("cmd");if(ev.altKey)mods.push("alt");if(ev.shiftKey&&ev.key.length>1)mods.push("shift");mods.push(ev.key.length===1?ev.key.toLowerCase():ev.key);sendInput({type:"key",key:mods.join("+")});}
   });
 }
 function showPointer(x,y,name,fromRole){

@@ -1,8 +1,9 @@
 # TelaDesk — ajudante nativo de controle remoto (helper)
 
 Aplicativo desktop do TelaDesk (Windows/macOS) com o ajudante de controle
-remoto: além de servir a página embutida em `127.0.0.1` (porta aleatória) e
-abri-la no navegador padrão, ele escuta em **`127.0.0.1:47821`** (somente
+remoto: ele abre uma página local simples (127.0.0.1, porta aleatória) com
+botão para o site oficial https://laugusto.github.io/teladesk/ — assim a
+página usada é sempre a versão publicada atual — e escuta em **`127.0.0.1:47821`** (somente
 loopback, nunca `0.0.0.0`) e injeta mouse/teclado na **tela principal**
 quando o anfitrião aprova o controle na interface da página.
 
@@ -10,12 +11,11 @@ quando o anfitrião aprova o controle na interface da página.
 
 | Arquivo | O que é |
 |---|---|
-| `main.go` | Launcher: serve `page.html` embutida, abre o navegador, sobe o helper na 47821 |
+| `main.go` | Launcher: página local com link para o site oficial, abre o navegador, sobe o helper na 47821 |
 | `input.go` | Protocolo HTTP (`/health`, `/input`), CORS, validação, rate limit, dispatch |
 | `input_windows.go` | Windows: `SendInput`/`SetCursorPos` via syscall (Go puro, sem cgo) |
 | `input_darwin.go` | macOS: `CGEvent` via cgo (build tag `darwin`) |
 | `input_other.go` | Linux/outros: stub honesto, `/input` responde `501` |
-| `page.html` | Página embutida no binário — **sincronizar com a página vigente do site antes de gerar release** |
 | `go.mod` | Módulo Go (somente biblioteca padrão, sem dependências) |
 
 ## Protocolo

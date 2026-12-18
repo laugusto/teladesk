@@ -29,6 +29,27 @@ CREATE TABLE IF NOT EXISTS verification_codes (
 CREATE INDEX IF NOT EXISTS idx_verification_codes_email
   ON verification_codes (email, created_at DESC);
 
+-- Finalidade do código: 'verify' (verificação de e-mail) ou 'reset'
+-- (recuperação de senha). Códigos antigos são todos de verificação.
+-- Idempotente: roda a cada inicialização via migrate.js.
+ALTER TABLE verification_codes
+  ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'verify';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'verification_codes_purpose_check'
+  ) THEN
+    ALTER TABLE verification_codes
+      ADD CONSTRAINT verification_codes_purpose_check
+      CHECK (purpose IN ('verify', 'reset'));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_verification_codes_email_purpose
+  ON verification_codes (email, purpose, created_at DESC);
+
 -- Sessões (token opaco; só o hash do token é guardado)
 CREATE TABLE IF NOT EXISTS sessions (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),

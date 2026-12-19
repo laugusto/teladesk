@@ -692,7 +692,7 @@
           <h3 id="howTitle">Como funciona</h3>
           <div class="steps">
             <div class="step"><div class="step-num">1</div><div><strong>Quem mostra inicia</strong><span>Clica em compartilhar, escolhe a tela, janela ou aba e recebe o código da sessão.</span></div></div>
-            <div class="step"><div class="step-num">2</div><div><strong>Passa o código</strong><span>Envia as 6 letras por WhatsApp, e-mail ou telefone — só para quem deve assistir.</span></div></div>
+            <div class="step"><div class="step-num">2</div><div><strong>Passa o código</strong><span>Copia o convite com o link e o código e envia por WhatsApp ou e-mail — só para quem deve assistir. Quem abre o link já cai com o código preenchido.</span></div></div>
             <div class="step"><div class="step-num">3</div><div><strong>Conexão direta</strong><span>Quem assiste digita o código e a tela aparece na hora, com chat e áudio dos dois lados.</span></div></div>
           </div>
           <p class="privacy-note">
@@ -982,6 +982,40 @@
       function cleanCode(raw){
         return (raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
       }
+      /* Invite link: copying the invite carries the official-site link
+         with ?codigo=XXXXXX plus the code itself, so whoever receives
+         it just opens the link and lands on "Assistir a uma tela" with
+         the code already filled in. The link always points to the
+         official site, where the direct (P2P) connection works — also
+         when the invite is copied from inside the Muse space. */
+      function inviteText(code){
+        var c = cleanCode(code);
+        return "Entre na minha sessão do TelaDesk: " + OFFICIAL_URL + "?codigo=" + c + "\n" +
+               "Código da sessão: " + prettyCode(c);
+      }
+      function inviteCodeFromUrl(){
+        try {
+          var raw = new URLSearchParams(window.location.search).get("codigo");
+          if (!raw) return "";
+          var c = raw.trim().toUpperCase().replace(/-/g, "");
+          if (!/^[A-Z0-9]{6}$/.test(c)) return "";
+          for (var i = 0; i < c.length; i++){
+            if (CODE_ALPHABET.indexOf(c.charAt(i)) === -1) return "";
+          }
+          return c;
+        } catch(e){ return ""; }
+      }
+      var inviteCode = inviteCodeFromUrl();
+      function applyInviteCode(announce){
+        if (!inviteCode) return false;
+        els.joinCode.value = prettyCode(inviteCode);
+        if (announce){
+          toast("Código da sessão " + prettyCode(inviteCode) + " já preenchido — toque em “Entrar na sessão”.");
+          try { els.joinCode.scrollIntoView({ behavior: "smooth", block: "center" }); } catch(e){}
+          try { els.btnJoin.focus({ preventScroll: true }); } catch(e){}
+        }
+        return true;
+      }
       function copyText(text, okMsg){
         function done(){ toast(okMsg); }
         if (navigator.clipboard && navigator.clipboard.writeText){
@@ -1069,6 +1103,7 @@
         var c = cleanCode(els.joinCode.value);
         els.joinCode.value = c.length > 3 ? c.slice(0,3) + "-" + c.slice(3) : c;
       });
+      applyInviteCode(false);
 
       /* ---------- screen-capture diagnosis ----------
          Um NotAllowedError do getDisplayMedia NÃO significa que a pessoa
@@ -1435,6 +1470,7 @@
         }
         toast("Bem-vindo ao TelaDesk, " + (displayName || "") + ". Acesso verificado.");
         window.scrollTo(0, 0);
+        if (inviteCode) setTimeout(function(){ applyInviteCode(true); }, 350);
       }
       aEls.form.addEventListener("submit", function(ev){
         ev.preventDefault();
@@ -1864,8 +1900,7 @@
         copyText(state.code, "Código " + prettyCode(state.code) + " copiado.");
       });
       els.btnCopyInvite.addEventListener("click", function(){
-        var msg = "Entre na minha sessão do TelaDesk para ver minha tela. Abra o TelaDesk, toque em “Assistir a uma tela” e digite o código: " + prettyCode(state.code);
-        copyText(msg, "Convite copiado — cole no WhatsApp ou onde quiser.");
+        copyText(inviteText(state.code), "Convite copiado com o link — cole no WhatsApp ou onde quiser.");
       });
       els.btnMicToggle.addEventListener("click", function(){
         if (!state.micStream){

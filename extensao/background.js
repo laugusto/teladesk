@@ -119,19 +119,61 @@ function mapEvent(ev, viewport, pressed) {
    Janela: desconta moldura/barra do navegador. Tela inteira: usa a
    posição da janela na tela (screenX/screenY em px CSS). */
 function computeGeom(tabGeom, capture) {
+  var diag = { surface: (capture && capture.displaySurface) || "",
+    innerWidth: tabGeom && tabGeom.innerWidth || 0, innerHeight: tabGeom && tabGeom.innerHeight || 0,
+    outerWidth: tabGeom && tabGeom.outerWidth || 0, outerHeight: tabGeom && tabGeom.outerHeight || 0,
+    screenX: tabGeom && tabGeom.screenX || 0, screenY: tabGeom && tabGeom.screenY || 0,
+    dpr: tabGeom && tabGeom.devicePixelRatio || 1,
+    trackWidth: capture && capture.width || 0, trackHeight: capture && capture.height || 0,
+    screenWidth: capture && capture.screenWidth || 0, screenHeight: capture && capture.screenHeight || 0 };
+  function direct(fallback) {
+    return { direct: true, fallback: !!fallback, source: "extensao",
+      rect: { left: 0, top: 0, width: 1, height: 1 }, diag: diag };
+  }
   if (!tabGeom || !capture || capture.displaySurface === "browser" || !capture.displaySurface) {
-    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 } };
+    return direct(false);
   }
   var iw = tabGeom.innerWidth, ih = tabGeom.innerHeight;
   var ow = tabGeom.outerWidth, oh = tabGeom.outerHeight;
-  if (!iw || !ih || !ow || !oh || ow < iw || oh < ih) {
-    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
-  }
-  var side = Math.max(0, (ow - iw) / 2);
-  var topChrome = Math.max(0, oh - ih - side);
+  if (!iw || !ih || !ow || !oh || ow < iw || oh < ih) return direct(true);
+  /* Moldura lateral: janela comum tem poucos px dos dois lados. Diferença
+     grande é barra lateral do navegador (só de um lado), não moldura. */
+  var frame = ow - iw;
+  var side = frame <= 40 ? frame / 2 : 0;
+  var topChrome = Math.max(0, oh - ih);
   var rect;
   if (capture.displaySurface === "window") {
     rect = { left: side / ow, top: topChrome / oh, width: iw / ow, height: ih / oh };
+  } else if (capture.width && capture.height && diag.dpr) {
+    /* Tela inteira: retângulo na imagem capturada de verdade (track em px
+       físicos), não em screen.width CSS, que em Mac Retina/escala ou
+       segundo monitor pode não bater com a imagem compartilhada e jogava
+       o clique para baixo/direita (ex.: Suplementos caindo em "Basic"). */
+    rect = {
+      left: ((tabGeom.screenX || 0) + side) * diag.dpr / capture.width,
+      top: ((tabGeom.screenY || 0) + topChrome) * diag.dpr / capture.height,
+      width: iw * diag.dpr / capture.width,
+      height: ih * diag.dpr / capture.height
+    };
+    /* Se o track foi reduzido proporcionalmente, a fração acima encolhe
+       junto; nesse caso screen CSS é a referência certa. Escolhe a que
+       mantém o retângulo dentro da imagem e com aspecto coerente. */
+    if (capture.screenWidth && capture.screenHeight) {
+      var alt = {
+        left: ((tabGeom.screenX || 0) + side) / capture.screenWidth,
+        top: ((tabGeom.screenY || 0) + topChrome) / capture.screenHeight,
+        width: iw / capture.screenWidth,
+        height: ih / capture.screenHeight
+      };
+      var fits = function (r) { return r.left >= -0.02 && r.top >= -0.02 &&
+        r.left + r.width <= 1.03 && r.top + r.height <= 1.03 && r.width > 0.05 && r.height > 0.05; };
+      if (!fits(rect) && fits(alt)) rect = alt;
+      else if (fits(rect) && fits(alt)) {
+        /* Track físico coerente com a tela: as duas quase coincidem.
+           Divergência grande indica track reduzido: fica com a tela CSS. */
+        if (Math.abs(rect.width - alt.width) > 0.08) rect = alt;
+      }
+    }
   } else if (capture.screenWidth && capture.screenHeight) {
     rect = {
       left: ((tabGeom.screenX || 0) + side) / capture.screenWidth,
@@ -140,16 +182,20 @@ function computeGeom(tabGeom, capture) {
       height: ih / capture.screenHeight
     };
   } else {
-    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
+    return direct(true);
   }
   var ok = rect.width > 0.05 && rect.height > 0.05 && rect.width <= 1.02 && rect.height <= 1.02 &&
     rect.left > -0.05 && rect.top > -0.05 && rect.left + rect.width < 1.08 && rect.top + rect.height < 1.08;
-  if (!ok) return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
+  if (!ok) return direct(true);
   rect.left = Math.max(0, Math.min(1, rect.left));
   rect.top = Math.max(0, Math.min(1, rect.top));
-  return { direct: false, rect: rect };
+  return { direct: false, source: "extensao", rect: rect, diag: diag };
 }
 function captureToViewport(ev, geom) {
+  /* ev.mapped: o site do anfitrião já transformou imagem->aba uma única
+     vez. Transformar de novo aqui deslocava o clique. Extensão antiga
+     ignora a marca e usa x/y já transformados, também correto. */
+  if (ev && ev.mapped) return ev;
   if (!geom || geom.direct || !geom.rect || typeof ev.sx !== "number" || typeof ev.sy !== "number") return ev;
   var r = geom.rect;
   if (!r.width || !r.height) return ev;
@@ -214,7 +260,11 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       if (g && g.innerWidth) {
         state.geom = computeGeom(g, state.capture);
         state.geomAt = Date.now();
-        if (!state.viewport) state.viewport = { width: g.innerWidth, height: g.innerHeight };
+        /* Coordenada do CDP é px CSS do viewport: innerWidth/innerHeight
+           da aba são a referência, não o layout viewport, que em zoom/
+           escala pode vir maior e multiplicar o deslocamento. */
+        state.viewport = { width: g.innerWidth, height: g.innerHeight };
+        state.viewportAt = Date.now();
       }
     }).catch(function () {});
   }
@@ -252,7 +302,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
           .then(refreshViewport).then(refreshGeom).then(function () {
             var host = "";
             try { host = new URL(tab.url).hostname; } catch (e) {}
-            return { ok: true, tabId: tab.id, tabTitle: tab.title || "", tabHost: host, geom: state.geom };
+            return { ok: true, tabId: tab.id, tabTitle: tab.title || "", tabHost: host, geom: state.geom, version: chrome.runtime.getManifest().version };
           });
       });
     });

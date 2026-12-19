@@ -14,7 +14,7 @@
  * depuração na aba, e o ícone da extensão fica com selo ON. */
 
 var ALLOWED_ORIGIN = "https://laugusto.github.io";
-var state = { controlling: false, tabId: null, session: "", viewport: null, viewportAt: 0, pressed: "", capture: null, geom: null, geomAt: 0 };
+var state = { controlling: false, tabId: null, hostTabId: null, session: "", viewport: null, viewportAt: 0, pressed: "", capture: null, geom: null, geomAt: 0, lastKeepaliveAt: 0 };
 
 /* ---------- mapeamento puro (testável sem Chrome) ---------- */
 function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
@@ -217,12 +217,18 @@ if (typeof module !== "undefined" && module.exports) {
 /* ---------- cola com o Chrome (só roda na extensão) ---------- */
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
   function saveState() {
-    try { chrome.storage.session.set({ tdState: { controlling: state.controlling, tabId: state.tabId, session: state.session } }); } catch (e) {}
+    try { chrome.storage.session.set({ tdState: { controlling: state.controlling, tabId: state.tabId, hostTabId: state.hostTabId, session: state.session } }); } catch (e) {}
   }
   function restoreState() {
     return chrome.storage.session.get("tdState").then(function (d) {
       if (d && d.tdState && d.tdState.controlling && !state.controlling) {
-        state.controlling = true; state.tabId = d.tdState.tabId; state.session = d.tdState.session || "";
+        state.controlling = true; state.tabId = d.tdState.tabId;
+        state.hostTabId = d.tdState.hostTabId != null ? d.tdState.hostTabId : null;
+        state.session = d.tdState.session || "";
+        /* Service worker reiniciou no meio do controle: selo volta e o
+           watchdog ganha uma janela curta para o keepalive do site. Sem
+           keepalive, desanexa sozinho — nada de depuração zumbi. */
+        state.lastKeepaliveAt = Date.now(); setBadge(); armWatchdog();
       }
     }).catch(function () {});
   }
@@ -235,15 +241,46 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
         : "TelaDesk — controle no navegador (opcional)" });
     } catch (e) {}
   }
+  var watchdogTimer = null;
+  function armWatchdog() {
+    if (watchdogTimer) clearTimeout(watchdogTimer);
+    if (!state.controlling) { watchdogTimer = null; return; }
+    watchdogTimer = setTimeout(function () {
+      watchdogTimer = null;
+      /* Sem keepalive do site do anfitrião há 15s: sessão acabou, aba
+         fechou ou travou. Desanexa para a faixa de depuração e o selo
+         ON apagarem mesmo sem td-ext-stop. */
+      if (state.controlling && Date.now() - state.lastKeepaliveAt >= 14000) detach();
+      else armWatchdog();
+    }, 15000);
+  }
   function clearState() {
-    state.controlling = false; state.tabId = null; state.session = "";
-    state.viewport = null; state.pressed = ""; state.capture = null; state.geom = null; setBadge(); saveState();
+    state.controlling = false; state.tabId = null; state.hostTabId = null; state.session = "";
+    state.viewport = null; state.pressed = ""; state.capture = null; state.geom = null;
+    state.lastKeepaliveAt = 0;
+    if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+    setBadge(); saveState();
   }
   function detach() {
     var tabId = state.tabId;
+    /* Fila de injeção morre junto: nenhum evento depois do encerramento. */
+    try {
+      if (typeof injectQueue !== "undefined") {
+        injectQueue.splice(0).forEach(function (q) { q.resolve({ ok: false, error: "encerrado" }); });
+      }
+    } catch (e) {}
     clearState();
-    if (tabId == null) return Promise.resolve();
-    return chrome.debugger.detach({ tabId: tabId }).catch(function () {});
+    if (tabId == null) return Promise.resolve({ ok: true });
+    /* Mantém o tabId até o detach resolver e tenta de novo uma vez:
+       engolir a falha aqui deixava a faixa de depuração ligada sem
+       estado para tentar outra vez. */
+    return chrome.debugger.detach({ tabId: tabId })
+      .then(function () { return { ok: true }; })
+      .catch(function () {
+        return chrome.debugger.detach({ tabId: tabId })
+          .then(function () { return { ok: true }; })
+          .catch(function () { return { ok: true, jaDesanexado: true }; });
+      });
   }
   function refreshViewport() {
     if (state.tabId == null) return Promise.resolve();
@@ -287,7 +324,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       return others[0] || active || null;
     });
   }
-  function start(session, capture) {
+  function start(session, capture, hostTabId) {
     return detach().then(pickTab).then(function (tab) {
       if (!tab) throw new Error("nenhuma_aba_web");
       /* Ativa a aba controlada e traz a janela para frente: aba em
@@ -301,7 +338,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       return activate.then(function () {
         return chrome.debugger.attach({ tabId: tab.id }, "1.3");
       }).then(function () {
-        state.controlling = true; state.tabId = tab.id; state.session = session || "";
+        state.controlling = true; state.tabId = tab.id; state.hostTabId = hostTabId != null ? hostTabId : null; state.session = session || ""; state.lastKeepaliveAt = Date.now(); armWatchdog();
         state.capture = capture || null; state.pressed = ""; setBadge(); saveState();
         return chrome.debugger.sendCommand({ tabId: tab.id }, "Emulation.setFocusEmulationEnabled", { enabled: true })
           .catch(function () {})
@@ -406,13 +443,18 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       if (msg.type === "td-ext-ping") {
         sendResponse({ ok: true, app: "teladesk-extensao", version: chrome.runtime.getManifest().version, controlling: state.controlling });
       } else if (msg.type === "td-ext-start") {
-        start(String(msg.session || ""), msg.capture || null).then(sendResponse)
+        start(String(msg.session || ""), msg.capture || null, sender && sender.tab ? sender.tab.id : null).then(sendResponse)
           .catch(function (e) { sendResponse({ ok: false, error: String(e && e.message || e) }); });
       } else if (msg.type === "td-ext-input") {
         if (!state.controlling || String(msg.session || "") !== state.session) {
           sendResponse({ ok: false, error: "sem_aprovacao" }); return;
         }
         inject(msg.event || {}).then(sendResponse);
+      } else if (msg.type === "td-ext-keepalive") {
+        if (state.controlling && String(msg.session || "") === state.session) {
+          state.lastKeepaliveAt = Date.now(); armWatchdog();
+        }
+        sendResponse({ ok: true, controlling: state.controlling });
       } else if (msg.type === "td-ext-stop") {
         detach().then(function () { sendResponse({ ok: true }); });
       } else {
@@ -440,7 +482,9 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
     if (source && source.tabId === state.tabId) clearState();
   });
   chrome.tabs.onRemoved.addListener(function (tabId) {
-    if (tabId === state.tabId) clearState();
+    /* Fechou a aba controlada OU a aba do TelaDesk do anfitrião:
+       desanexa na hora, sem esperar keepalive vencer. */
+    if (tabId === state.tabId || (state.hostTabId != null && tabId === state.hostTabId)) detach();
   });
   setBadge();
 }

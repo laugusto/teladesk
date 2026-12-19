@@ -2354,21 +2354,135 @@ function extSend(msg){
    duas instalações podem coexistir e o estado local pode já ter sido
    resetado. Stop em extensão inativa é inofensivo. */
 var extKeepaliveTimer=null;
+/* Grant encerrado (revogado/encerrado/logout/pagehide/sem grant): a
+   recuperação automática NUNCA ressuscita um grant encerrado — só
+   reanexa enquanto a aprovação do dono segue válida. */
+var extGrantEnded=true, extLastKeepaliveAt=0, extKeepaliveWorker=null;
+var extRecovery={attempts:0,inFlight:false,timer:null};
+function extGrantValid(){
+  return !extGrantEnded&&guideState==="hosting-ext"&&!!extSession;
+}
+function cancelExtRecovery(){
+  if(extRecovery.timer){ clearTimeout(extRecovery.timer); extRecovery.timer=null; }
+}
 function extStopAll(){
+  extGrantEnded=true;
+  cancelExtRecovery();
   stopExtKeepalive();
   extSession="";
-  EXT_IDS.forEach(function(id){ extSendTo(id,{type:"td-ext-stop"}); });
+  EXT_IDS.forEach(function(id){ extSendTo(id,{type:"td-ext-stop",session:""}); });
+}
+/* Keepalive robusto mesmo com a aba oculta: além do intervalo e do
+   worker timer, todo evento de controle/ponteiro do visitante e
+   visibilitychange/focus/pageshow chamam isto. Throttle de 1s para
+   uma enxurrada de moves não virar enxurrada de mensagens. Se a
+   extensão responder controlling:false com o grant válido, foi queda
+   temporária (detach de navegação/watchdog) — recupera reanexando na
+   mesma sessão aprovada, sem pedir aprovação de novo. */
+function sendExtKeepalive(force){
+  if(!extGrantValid()) return;
+  var now=Date.now();
+  if(!force&&now-extLastKeepaliveAt<1000) return;
+  extLastKeepaliveAt=now;
+  extSend({type:"td-ext-keepalive",session:extSession}).then(function(r){
+    if(r&&r.controlling===false) scheduleExtRecovery();
+  });
+}
+var EXT_RECOVERY_MAX=5, EXT_RECOVERY_DELAYS=[400,1000,2500,5000,10000];
+function scheduleExtRecovery(){
+  if(!extGrantValid()) return;
+  if(extRecovery.inFlight||extRecovery.timer) return;
+  if(extRecovery.attempts>=EXT_RECOVERY_MAX){ giveUpExtRecovery(); return; }
+  var delay=EXT_RECOVERY_DELAYS[Math.min(extRecovery.attempts,EXT_RECOVERY_DELAYS.length-1)];
+  extRecovery.timer=setTimeout(function(){
+    extRecovery.timer=null;
+    attemptExtRecovery();
+  },delay);
+}
+function attemptExtRecovery(){
+  if(!extGrantValid()||extRecovery.inFlight) return;
+  var session=extSession;
+  extRecovery.inFlight=true;
+  extRecovery.attempts++;
+  var capInfo=(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null);
+  extSend({type:"td-ext-start",session:session,capture:capInfo}).then(function(r){
+    extRecovery.inFlight=false;
+    if(extGrantEnded||extSession!==session||guideState!=="hosting-ext"){
+      /* Revogado/encerrado enquanto o re-start estava em voo: ele só
+         pousou agora, então desanexa já — sem matar um grant novo
+         (sessão diferente) que tenha assumido no meio do caminho. */
+      if(extGrantEnded&&!extSession) extStopAll();
+      return;
+    }
+    if(r&&r.ok){
+      extRecovery.attempts=0;
+      extVersion=r.version||extVersion;
+      extGeom=(r.geom&&!r.geom.fallback)?r.geom:computeHostGeom(capInfo);
+      extDiag=(extGeom&&extGeom.diag)||capInfo;
+      updateBar();
+      /* Reanexado na mesma aprovação: só atualiza geometria no
+         visitante, sem pedir aprovação de novo a ninguém. */
+      broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||"",geom:extGeom,extVersion:extVersion});
+      ackDelivery(true);
+      sendExtKeepalive(true);
+      return;
+    }
+    if(extRecovery.attempts>=EXT_RECOVERY_MAX) giveUpExtRecovery();
+    else scheduleExtRecovery();
+  });
+}
+/* Recuperação esgotada: desiste do controle na aba e volta a guiar
+   com ponteiro (a aprovação de guia segue), avisando os dois lados.
+   O visitante pode pedir o controle de novo se quiser. */
+function giveUpExtRecovery(){
+  if(!extGrantValid()) return;
+  extGrantEnded=true;
+  cancelExtRecovery();
+  guideState="hosting";
+  extStopAll();
+  ackDelivery(false,"controle na aba caiu e não reconectou — guiando com ponteiro");
+  broadcast({type:"td-guide-granted",name:myName,mode:"guide"});
+  notice("O controle na aba caiu e não reconectou sozinho — voltou a guiar com ponteiro. O visitante pode solicitar o controle de novo.");
+  updateBar();
 }
 function startExtKeepalive(){
   stopExtKeepalive();
-  extKeepaliveTimer=setInterval(function(){
-    if(guideState==="hosting-ext"&&extSession)
-      extSend({type:"td-ext-keepalive",session:extSession});
-  },5000);
+  extLastKeepaliveAt=0;
+  /* Intervalo de reserva (5s): com esta aba oculta — a extensão ativa
+     a aba controlada — o navegador estrangula setInterval e ele pode
+     atrasar muito além do watchdog da extensão. */
+  extKeepaliveTimer=setInterval(function(){ sendExtKeepalive(); },5000);
+  /* Worker timer (~2s): o timer de um dedicated worker NÃO é
+     estrangulado com a aba oculta, então é ele que mantém o
+     keepalive chegando enquanto o visitante navega na aba
+     controlada. Sem dependência externa (Blob); se o ambiente
+     bloquear worker, o intervalo e os keepalives por evento seguem. */
+  try{
+    var worker=new Worker(URL.createObjectURL(new Blob(
+      ["setInterval(function(){postMessage('tick');},2000);"],
+      {type:"text/javascript"})));
+    worker.onmessage=function(){ sendExtKeepalive(); };
+    worker.onerror=function(){
+      if(extKeepaliveWorker===worker) extKeepaliveWorker=null;
+      try{ worker.terminate(); }catch(e){}
+    };
+    extKeepaliveWorker=worker;
+  }catch(e){ extKeepaliveWorker=null; }
+  sendExtKeepalive(true);
 }
 function stopExtKeepalive(){
   if(extKeepaliveTimer){ clearInterval(extKeepaliveTimer); extKeepaliveTimer=null; }
+  if(extKeepaliveWorker){
+    try{ extKeepaliveWorker.terminate(); }catch(e){}
+    extKeepaliveWorker=null;
+  }
 }
+/* Aba voltou a ficar visível/focada: prova vida na hora — e se a
+   extensão desanexou enquanto esta aba estava oculta, a resposta
+   controlling:false dispara a recuperação na mesma aprovação. */
+document.addEventListener("visibilitychange",function(){ sendExtKeepalive(true); });
+window.addEventListener("focus",function(){ sendExtKeepalive(true); });
+window.addEventListener("pageshow",function(){ sendExtKeepalive(true); });
 function pingExtension(){
   if(role!=="host") return Promise.resolve(false);
   return extSend({type:"td-ext-ping"}).then(function(r){
@@ -2460,6 +2574,9 @@ function ensureUI(){
     if(bannerMode==="extension"&&extOk){
       extSession="td-"+Date.now()+"-"+Math.floor(Math.random()*1e9);
       var startSession=extSession;
+      extGrantEnded=false;
+      extRecovery.attempts=0;
+      cancelExtRecovery();
       var capInfo=(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null);
       extSend({type:"td-ext-start",session:startSession,capture:capInfo}).then(function(r){
         if(extSession!==startSession){
@@ -2475,6 +2592,10 @@ function ensureUI(){
           updateBar();
           broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||"",geom:extGeom,extVersion:extVersion});
         }else{
+          /* Start inicial falhou: sem grant válido, nenhuma
+             recuperação automática pode ressuscitar isto. */
+          extGrantEnded=true;
+          extSession="";
           bannerMode="guide";
           $("td-banner-text").innerHTML="<strong>Não consegui ativar a extensão</strong> ("+esc((r&&r.error)||"sem resposta")+").<br>"+
             "Deixe aberta a aba que será controlada (não a aba do TelaDesk) e tente de novo — ou permita só a guia com ponteiro, 100% web, sem instalar nada.";
@@ -2666,7 +2787,12 @@ function handleData(data){
      tratados como guia com ponteiro — nunca como injeção no sistema. */
   var type=data.type.replace("td-control-","td-guide-");
   if(data.type==="bye"||data.type==="td-session-ended"){ cleanupGuide(); return; }
-  if(type==="td-pointer"){ showPointer(data.x,data.y,data.name,data.role,!!data.guiding); }
+  if(type==="td-pointer"){
+    /* Ponteiro do visitante com grant ativo também é prova de vida
+       para a extensão (aba do anfitrião pode estar oculta). */
+    if(role==="host"&&guideState==="hosting-ext") sendExtKeepalive();
+    showPointer(data.x,data.y,data.name,data.role,!!data.guiding);
+  }
   else if(type==="td-guide-request"&&role==="host"){
     ensureUI();
     pingExtension().then(function(ok){
@@ -2732,8 +2858,17 @@ function handleData(data){
         var vn2=toViewportNorm({x:ev.sx,y:ev.sy});
         evOut=Object.assign({},ev,{x:vn2.x,y:vn2.y,mapped:true});
       }
+      /* Todo evento de controle do visitante também prova vida para
+         a extensão — mesmo com esta aba oculta/estrangulada. */
+      sendExtKeepalive();
       extSend({type:"td-ext-input",session:extSession,event:evOut}).then(function(r){
         if(r&&r.ok) ackDelivery(true);
+        else if(r&&r.error==="sem_aprovacao"&&extGrantValid()){
+          /* Queda temporária, não revogação: recupera na mesma
+             sessão aprovada, sem pedir/aprovar de novo. Sem ack de
+             erro enquanto recupera — só avisa se desistir de vez. */
+          scheduleExtRecovery();
+        }
         else ackDelivery(false,(r&&r.error)||"extensão sem resposta");
       });
       return;

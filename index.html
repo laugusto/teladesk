@@ -933,6 +933,7 @@
         paused: false,
         ended: false,
         chatDropped: false,  // viewer had a data channel and it closed
+        established: false,  // data channel opened: session is live on both sides
         joinTimer: null      // viewer signaling timeout, from the click
       };
 
@@ -1178,6 +1179,8 @@
       function wireDataConn(conn){
         state.dataConns[conn.peer] = conn;
         conn.on("open", function(){
+          conn.__tdOpened = true;
+          state.established = true;
           state.chatDropped = false;
           setChatEnabled(true);
           conn.send({ type: "hello", name: state.myName, role: state.role });
@@ -1190,10 +1193,20 @@
             sysMsg((data.name || "Participante") + (data.role === "host" ? " (anfitrião)" : "") + " entrou na sessão.");
             if (state.role === "host") updateViewerCount();
           }
-          else if (data.type === "bye") sysMsg("A outra pessoa saiu da sessão.");
+          else if (data.type === "bye"){
+            // Encerrar de um lado encerra para os dois, de imediato.
+            if (state.role && !state.ended) endSession(false, { remote: true, name: data.name || "A outra pessoa" });
+          }
         });
         conn.on("close", function(){
+          var wasOpen = !!conn.__tdOpened;
           delete state.dataConns[conn.peer];
+          if (wasOpen && state.established && state.role && !state.ended){
+            // Canal fechou depois de sessão estabelecida (o outro lado
+            // encerrou ou caiu): encerra aqui também, sem sessão zumbi.
+            endSession(false, { remote: true, name: "A outra pessoa" });
+            return;
+          }
           var anyOpen = false;
           for (var k in state.dataConns){ if (state.dataConns[k] && state.dataConns[k].open) anyOpen = true; }
           if (!anyOpen){
@@ -1259,12 +1272,19 @@
         });
         call.on("close", function(){
           delete state.calls[call.peer];
-          if (state.role === "viewer" && !state.ended){
-            setPlaceholder("Transmissão encerrada", "O anfitrião parou de compartilhar a tela.", true);
-            els.liveBadge.classList.remove("show");
-            setStatus("waiting", "O anfitrião encerrou o compartilhamento");
+          if (state.established && state.role && !state.ended){
+            endSession(false, { remote: true, name: "A outra pessoa" });
           }
         });
+        try {
+          var pc0 = call.peerConnection;
+          if (pc0 && pc0.addEventListener) pc0.addEventListener("connectionstatechange", function(){
+            if ((pc0.connectionState === "failed" || pc0.connectionState === "closed") &&
+                state.established && state.role && !state.ended){
+              endSession(false, { remote: true, name: "A outra pessoa" });
+            }
+          });
+        } catch(e){}
         call.on("error", function(err){ toast(peerErrorMessage(err)); });
       }
       function startStats(call){
@@ -1690,7 +1710,7 @@
 
           var vt = res.screen.getVideoTracks()[0];
           if (vt) vt.addEventListener("ended", function(){
-            if (!state.ended) { toast("O compartilhamento da tela foi interrompido pelo navegador."); endSession(false); }
+            if (!state.ended) { endSession(false, { toast: "Compartilhamento interrompido pelo navegador — sessão encerrada para os dois." }); }
           });
 
           state.role = "host";
@@ -1962,6 +1982,7 @@
       function failJoin(msg){
         if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
         state.chatDropped = false;
+        state.established = false;
         setChatEnabled(false);
         showError(els.joinError, msg);
         els.btnJoin.disabled = false;
@@ -2022,48 +2043,83 @@
         state.dataConns = {}; state.calls = {};
         if (state.peer){ try { state.peer.destroy(); } catch(e){} state.peer = null; }
       }
-      function endSession(manual){
+      function endSession(manual, opts){
+        opts = opts || {};
         if (state.ended) return;
+        if (!state.role && !state.peer && !manual) return;
         state.ended = true;
-        // let the other side know
-        for (var k in state.dataConns){
-          var c = state.dataConns[k];
-          if (c && c.open){ try { c.send({ type: "bye" }); } catch(e){} }
+        var wasRole = state.role;
+        // Avisa o outro lado para encerrar junto, de imediato. Quem já
+        // recebeu o encerramento (opts.remote) não devolve bye (sem loop).
+        if (!opts.remote){
+          for (var k in state.dataConns){
+            var c = state.dataConns[k];
+            if (c && c.open){ try { c.send({ type: "bye", name: state.myName, role: wasRole }); } catch(e){} }
+          }
         }
+        // Revoga guia/controle, ponteiros e extensão na hora.
+        try { if (typeof window.__tdGuideCleanup === "function") window.__tdGuideCleanup(); } catch(e){}
         stopStats();
         if (state.timerInt){ clearInterval(state.timerInt); state.timerInt = null; }
+        if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
+        // Para as tracks e volta à tela inicial já; só o fechamento do
+        // peer espera um instante para o bye sair pelo canal.
+        var peerToClose = state.peer, connsToClose = state.dataConns, callsToClose = state.calls;
+        state.peer = null; state.dataConns = {}; state.calls = {};
+        stopLocalTracks();
+        els.mainVideo.srcObject = null;
+        els.remoteAudio.srcObject = null;
+        els.session.classList.remove("show");
+        els.home.classList.remove("hide");
+        els.liveBadge.classList.remove("show");
+        els.mainVideo.style.display = "";
+        state.chatDropped = false;
+        state.established = false;
+        setChatEnabled(false);
+        els.chatLog.innerHTML = "";
+        var empty = document.createElement("p");
+        empty.className = "chat-empty"; empty.id = "chatEmpty";
+        empty.textContent = "As mensagens trocadas aqui vão direto para a outra pessoa, sem passar por servidor.";
+        els.chatLog.appendChild(empty);
+        els.chatEmpty = empty;
+        els.btnStartHost.disabled = false;
+        els.btnStartHost.innerHTML = hostBtnHTML;
+        els.btnJoin.disabled = false;
+        els.btnJoin.innerHTML = "Entrar na sessão";
+        state.role = null; state.viewers = 0; updateViewerCount();
+        state.paused = false;
+        els.btnPauseToggle.classList.remove("off");
+        els.btnPauseToggle.querySelector("span").textContent = "Pausar tela";
+        els.netChip.style.display = "none";
+        setStatus("", "Pronto para começar");
+        if (opts.toast) toast(opts.toast);
+        else if (opts.remote) toast((opts.name || "A outra pessoa") + " encerrou o compartilhamento — sessão encerrada para os dois.");
+        else if (manual) toast("Sessão encerrada para os dois.");
+        window.scrollTo(0, 0);
         setTimeout(function(){
-          teardownPeerOnly();
-          stopLocalTracks();
-          els.mainVideo.srcObject = null;
-          els.remoteAudio.srcObject = null;
-          els.session.classList.remove("show");
-          els.home.classList.remove("hide");
-          els.liveBadge.classList.remove("show");
-          els.mainVideo.style.display = "";
-          if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
-          state.chatDropped = false;
-          setChatEnabled(false);
-          els.chatLog.innerHTML = "";
-          var empty = document.createElement("p");
-          empty.className = "chat-empty"; empty.id = "chatEmpty";
-          empty.textContent = "As mensagens trocadas aqui vão direto para a outra pessoa, sem passar por servidor.";
-          els.chatLog.appendChild(empty);
-          els.chatEmpty = empty;
-          els.btnStartHost.disabled = false;
-          els.btnStartHost.innerHTML = hostBtnHTML;
-          els.btnJoin.disabled = false;
-          els.btnJoin.innerHTML = "Entrar na sessão";
-          state.role = null; state.viewers = 0; updateViewerCount();
-          state.paused = false; state.ended = false;
-          els.btnPauseToggle.classList.remove("off");
-          els.btnPauseToggle.querySelector("span").textContent = "Pausar tela";
-          els.netChip.style.display = "none";
-          setStatus("", "Pronto para começar");
-          if (manual) toast("Sessão encerrada.");
-          window.scrollTo(0, 0);
-        }, manual ? 60 : 60);
+          for (var a in connsToClose){ try { connsToClose[a].close(); } catch(e){} }
+          for (var b in callsToClose){ try { callsToClose[b].close(); } catch(e){} }
+          if (peerToClose){ try { peerToClose.destroy(); } catch(e){} }
+          state.ended = false;
+        }, 90);
       }
+      /* Geometria da captura para o script de controle mapear a
+         coordenada do vídeo compartilhado para a aba controlada. */
+      window.__tdCaptureInfo = function(){
+        var info = { role: state.role, screenWidth: window.screen ? window.screen.width : 0,
+          screenHeight: window.screen ? window.screen.height : 0,
+          devicePixelRatio: window.devicePixelRatio || 1,
+          displaySurface: "", width: 0, height: 0 };
+        try {
+          var vt = state.screenStream && state.screenStream.getVideoTracks()[0];
+          if (vt && vt.getSettings){
+            var st = vt.getSettings();
+            info.displaySurface = st.displaySurface || "";
+            info.width = st.width || 0; info.height = st.height || 0;
+          }
+        } catch(e){}
+        return info;
+      };
 
       /* host preview: show own screen behind placeholder only after a viewer joins?
          Simpler: host sees own screen live in the stage as soon as session starts. */
@@ -2098,6 +2154,13 @@
       }
 
       window.addEventListener("beforeunload", function(){
+        if (state.role && !state.ended){
+          for (var k in state.dataConns){
+            var c = state.dataConns[k];
+            if (c && c.open){ try { c.send({ type: "bye", name: state.myName, role: state.role }); } catch(e){} }
+          }
+          try { if (typeof window.__tdGuideCleanup === "function") window.__tdGuideCleanup(); } catch(e){}
+        }
         teardownPeerOnly();
         stopLocalTracks();
       });
@@ -2119,6 +2182,12 @@
 #td-pointer .td-name{display:inline-block;margin-left:14px;margin-top:-4px;background:#7c3aed;color:#fff;font:700 11px/1.5 system-ui,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:top}
 #td-pointer.host .td-name{background:#ea580c}
 #td-pointer.guiding .td-name{font-size:12.5px;padding:2px 10px}
+#td-pointer-self{position:absolute;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s;transform:translate(-2px,-2px);will-change:left,top}
+#td-pointer-self .td-arrow{width:22px;height:22px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+#td-pointer-self.guiding .td-arrow{width:34px;height:34px;filter:drop-shadow(0 0 6px rgba(124,58,237,.95)) drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+#td-pointer-self .td-name{display:inline-block;margin-left:14px;margin-top:-4px;background:#7c3aed;color:#fff;font:700 11px/1.5 system-ui,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:top}
+#td-pointer-self.guiding .td-name{font-size:12.5px;padding:2px 10px}
+#stage.td-cursor-none, #stage.td-cursor-none video{cursor:none}
 .td-pulse{position:absolute;z-index:29;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid #7c3aed;border-radius:50%;pointer-events:none;animation:td-pulse .9s ease-out forwards}
 .td-pulse::after{content:"";position:absolute;inset:4px;background:#7c3aed;border-radius:50%}
 @keyframes td-pulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(3.2);opacity:0}}
@@ -2166,6 +2235,27 @@ var conns=new Set(), role=null, myName="Participante", guideState="idle";
 var extOk=null, remoteExtOk=false, bannerMode="guide", extSession="", lastAckAt=0, lastAckOk=null, pingTicks=0;
 var lastMoveSent=0, pendingMove=null, pendingMoveTimer=null;
 var lastPointerSent=0, pointerTimer=null, pendingPointer=null, pendingTimer=null, noticeText="", noticeUntil=0, keyHintTimer=null;
+var extGeom=null, selfTimer=null, pressedLocal="", lastDownAt=0, lastDownX=-1, lastDownY=-1, lastDownButton="";
+function modsOf(ev){ return (ev.altKey?1:0)|(ev.ctrlKey?2:0)|(ev.metaKey?4:0)|(ev.shiftKey?8:0); }
+function toNormClamped(ev){
+  var vr=videoRect(); if(!vr||!vr.width) return null;
+  return {x:clamp01((ev.clientX-vr.left)/vr.width), y:clamp01((ev.clientY-vr.top)/vr.height)};
+}
+/* Vídeo compartilhado -> viewport da aba controlada. Se o host
+   compartilhou tela inteira/janela, a aba é só um retângulo dessa
+   imagem (extGeom.rect, calculado pela extensão a partir da geometria
+   da aba + captura). Sem geometria (extensão antiga), mapeamento direto. */
+function toViewportNorm(n){
+  if(!extGeom||extGeom.direct||!extGeom.rect) return {x:n.x,y:n.y};
+  var r=extGeom.rect;
+  if(!r.width||!r.height) return {x:n.x,y:n.y};
+  return {x:clamp01((n.x-r.left)/r.width), y:clamp01((n.y-r.top)/r.height)};
+}
+function flushPending(){
+  pendingMove=null; pendingPointer=null;
+  if(pendingMoveTimer){clearTimeout(pendingMoveTimer);pendingMoveTimer=null;}
+  if(pendingTimer){clearTimeout(pendingTimer);pendingTimer=null;}
+}
 function $(id){return document.getElementById(id)}
 function stage(){return $("stage")}
 function clamp01(v){return Math.max(0,Math.min(1,v))}
@@ -2250,6 +2340,10 @@ function ackDelivery(ok,reason){
   broadcast({type:"td-control-status",deliveryOk:ok,reason:reason||""});
 }
 function sendControlInput(ev){
+  if(typeof ev.x==="number"&&typeof ev.y==="number"){
+    var vn=toViewportNorm(ev);
+    ev=Object.assign({},ev,{x:vn.x,y:vn.y,sx:ev.x,sy:ev.y});
+  }
   if(ev.type==="move"){
     var now=Date.now();
     if(now-lastMoveSent>=33){ lastMoveSent=now; pendingMove=null; broadcast({type:"td-input",name:myName,event:ev}); }
@@ -2268,6 +2362,9 @@ function ensureUI(){
   var p=document.createElement("div"); p.id="td-pointer";
   p.innerHTML='<svg class="td-arrow" viewBox="0 0 24 24"><path d="M4 2 L20 12 L12.5 13.5 L16 21 L12.8 22.5 L9.5 15 L4 19 Z" fill="#7c3aed" stroke="#fff" stroke-width="1.6"/></svg><span class="td-name"></span>';
   s.appendChild(p);
+  var ps=document.createElement("div"); ps.id="td-pointer-self";
+  ps.innerHTML='<svg class="td-arrow" viewBox="0 0 24 24"><path d="M4 2 L20 12 L12.5 13.5 L16 21 L12.8 22.5 L9.5 15 L4 19 Z" fill="#7c3aed" stroke="#fff" stroke-width="1.6"/></svg><span class="td-name"></span>';
+  s.appendChild(ps);
   var bar=document.createElement("div"); bar.id="td-guide-bar";
   bar.innerHTML='<span class="td-badge" id="td-badge"></span>'+
     '<button type="button" id="td-request" title="Seu ponteiro fica destacado na tela do dono para indicar onde clicar. Quem clica e digita é o dono da tela — o navegador não mexe no mouse/teclado dele.">Solicitar guiar com ponteiro</button>'+
@@ -2292,10 +2389,10 @@ function ensureUI(){
   $("td-allow").addEventListener("click",function(){
     if(bannerMode==="extension"&&extOk){
       extSession="td-"+Date.now()+"-"+Math.floor(Math.random()*1e9);
-      extSend({type:"td-ext-start",session:extSession}).then(function(r){
+      extSend({type:"td-ext-start",session:extSession,capture:(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null)}).then(function(r){
         if(r&&r.ok){
-          hideBanner(); guideState="hosting-ext"; lastAckOk=null; updateBar();
-          broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||""});
+          hideBanner(); guideState="hosting-ext"; lastAckOk=null; extGeom=r.geom||null; updateBar();
+          broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||"",geom:extGeom});
         }else{
           bannerMode="guide";
           $("td-banner-text").innerHTML="<strong>Não consegui ativar a extensão</strong> ("+esc((r&&r.error)||"sem resposta")+").<br>"+
@@ -2315,9 +2412,11 @@ function ensureUI(){
   });
   s.setAttribute("tabindex","0");
   s.addEventListener("mousemove",function(ev){
-    var n=toNorm(ev); if(!n) return;
+    var n=toNorm(ev); if(!n){ hideSelfPointer(); return; }
+    if(role==="viewer") showSelfPointer(n.x,n.y);
     if(role==="viewer"&&guideState==="controlling-ext") sendControlInput({type:"move",x:n.x,y:n.y});
     var now=Date.now(); refreshName();
+    if(role==="viewer") showSelfPointer(n.x,n.y);
     var msg={type:"td-pointer",x:n.x,y:n.y,name:myName,role:role,guiding:isGuiding()};
     if(now-lastPointerSent>=33){ lastPointerSent=now; pendingPointer=null; broadcast(msg); }
     else{ pendingPointer=msg;
@@ -2330,26 +2429,49 @@ function ensureUI(){
   s.addEventListener("mousedown",function(ev){
     if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
-    showPulse(n.x,n.y);
-    if(guideState==="controlling-ext") sendControlInput({type:"down",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
-    else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:ev.button===2?"right":"left"});
+    flushPending(); showSelfPointer(n.x,n.y); showPulse(n.x,n.y);
+    var btn=ev.button===2?"right":(ev.button===1?"middle":"left");
+    var nowD=Date.now();
+    var isDouble=(nowD-lastDownAt<450&&btn===lastDownButton&&Math.abs(n.x-lastDownX)<0.02&&Math.abs(n.y-lastDownY)<0.02);
+    lastDownAt=nowD; lastDownX=n.x; lastDownY=n.y; lastDownButton=btn;
+    pressedLocal=btn;
+    if(guideState==="controlling-ext") sendControlInput({type:"down",x:n.x,y:n.y,button:btn,double:isDouble,modifiers:modsOf(ev)});
+    else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:btn,double:isDouble});
+    try{ s.focus(); }catch(e){}
   });
-  s.addEventListener("mouseup",function(ev){
-    if(role!=="viewer"||guideState!=="controlling-ext") return;
-    var n=toNorm(ev); if(!n) return; ev.preventDefault();
-    sendControlInput({type:"up",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
+  function sendUp(ev){
+    if(role!=="viewer"||guideState!=="controlling-ext"||!pressedLocal) return;
+    var n=toNormClamped(ev); if(!n) return;
+    flushPending();
+    var btn=ev.button===2?"right":(ev.button===1?"middle":"left");
+    var dbl=(Date.now()-lastDownAt<450&&btn===lastDownButton);
+    pressedLocal="";
+    sendControlInput({type:"up",x:n.x,y:n.y,button:btn,double:dbl,modifiers:modsOf(ev)});
+  }
+  s.addEventListener("mouseup",function(ev){ if(pressedLocal) ev.preventDefault(); sendUp(ev); });
+  window.addEventListener("mouseup",function(ev){ sendUp(ev); });
+  s.addEventListener("mouseleave",function(){ hideSelfPointer(); });
+  window.addEventListener("blur",function(){
+    hideSelfPointer();
+    if(role==="viewer"&&guideState==="controlling-ext"&&pressedLocal){
+      var btn=pressedLocal; pressedLocal=""; flushPending();
+      sendControlInput({type:"up",x:lastDownX<0?0.5:lastDownX,y:lastDownY<0?0.5:lastDownY,button:btn});
+    }
   });
   s.addEventListener("wheel",function(ev){
     if(role!=="viewer"||guideState!=="controlling-ext") return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
-    sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:ev.deltaX,deltaY:ev.deltaY});
+    flushPending(); showSelfPointer(n.x,n.y);
+    var unit=ev.deltaMode===1?33:(ev.deltaMode===2?800:1);
+    sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:ev.deltaX*unit,deltaY:ev.deltaY*unit,modifiers:modsOf(ev)});
   },{passive:false});
   s.addEventListener("dblclick",function(ev){
     if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
     showPulse(n.x,n.y);
-    if(guideState==="controlling-ext") sendControlInput({type:"dblclick",x:n.x,y:n.y,button:"left"});
-    else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
+    /* No controle, o segundo down/up já foi com clickCount=2: enviar
+       dblclick aqui viraria um terceiro clique na aba. */
+    if(guideState!=="controlling-ext") broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
   });
   s.addEventListener("contextmenu",function(ev){
     if(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext")) ev.preventDefault();
@@ -2359,14 +2481,40 @@ function ensureUI(){
     var t=ev.target, tag=t&&t.tagName;
     if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||(t&&t.isContentEditable)) return;
     if(guideState==="controlling-ext"){
+      if(ev.key==="Dead"||ev.key==="Process"||ev.isComposing) return; /* acento: compositionend envia o texto */
       ev.preventDefault();
       if(ev.key&&ev.key.length===1&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey) sendControlInput({type:"text",text:ev.key});
-      else{var mods=[];if(ev.ctrlKey)mods.push("ctrl");if(ev.metaKey)mods.push("cmd");if(ev.altKey)mods.push("alt");if(ev.shiftKey&&ev.key.length>1)mods.push("shift");mods.push(ev.key.length===1?ev.key.toLowerCase():ev.key);sendControlInput({type:"key",key:mods.join("+")});}
+      else{var mods=[];if(ev.ctrlKey)mods.push("ctrl");if(ev.metaKey)mods.push("cmd");if(ev.altKey)mods.push("alt");if(ev.shiftKey&&(ev.key.length>1||ev.ctrlKey||ev.metaKey||ev.altKey))mods.push("shift");mods.push(ev.key.length===1?ev.key.toLowerCase():ev.key);sendControlInput({type:"key",key:mods.join("+")});}
       return;
     }
     /* Guia: indicação visual apenas, nada é digitado no computador do dono. */
     broadcast({type:"td-guide-key",name:myName,key:ev.key});
   });
+}
+document.addEventListener("compositionend",function(ev){
+  if(role!=="viewer"||guideState!=="controlling-ext") return;
+  var t=ev.target, tag=t&&t.tagName;
+  if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||(t&&t.isContentEditable)) return;
+  if(ev.data) sendControlInput({type:"text",text:ev.data});
+});
+function showSelfPointer(x,y){
+  ensureUI(); var p=$("td-pointer-self"), s=stage(); if(!p||!s) return;
+  var vr=videoRect(); if(!vr) return;
+  refreshName();
+  p.style.left=((vr.left-vr.stage.left)+x*vr.width)+"px";
+  p.style.top=((vr.top-vr.stage.top)+y*vr.height)+"px";
+  p.className=isGuiding()?"guiding":"";
+  p.querySelector(".td-name").textContent=myName||"Você";
+  p.style.opacity="1";
+  clearTimeout(selfTimer);
+  selfTimer=setTimeout(function(){p.style.opacity="0"},isGuiding()?6000:3000);
+}
+function hideSelfPointer(){ var p=$("td-pointer-self"); if(p) p.style.opacity="0"; }
+function hidePointers(){
+  var p=$("td-pointer"); if(p) p.style.opacity="0";
+  hideSelfPointer();
+  document.querySelectorAll(".td-pulse").forEach(function(d){ d.remove(); });
+  var kh=$("td-key-hint"); if(kh) kh.style.display="none";
 }
 function showPointer(x,y,name,fromRole,guiding){
   ensureUI(); var p=$("td-pointer"), s=stage(); if(!p||!s) return;
@@ -2403,6 +2551,7 @@ function notice(text){ noticeText=text; noticeUntil=Date.now()+7000; updateBar()
 function updateBar(){
   ensureUI(); var bar=$("td-guide-bar"); if(!bar) return;
   bar.style.display=conns.size>0?"flex":"none";
+  var stg=stage(); if(stg) stg.classList.toggle("td-cursor-none", role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"));
   $("td-request").style.display=(role==="viewer"&&guideState==="idle")?"":"none";
   $("td-request").textContent=remoteExtOk?"Solicitar controle no navegador":"Solicitar guiar com ponteiro";
   $("td-release").style.display=(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"))?"":"none";
@@ -2423,7 +2572,7 @@ function updateBar(){
 }
 function hideBanner(){ var b=$("td-guide-banner"); if(b) b.style.display="none"; }
 function endGuide(notify){
-  var was=guideState; guideState="idle"; hideBanner(); updateBar();
+  var was=guideState; guideState="idle"; hideBanner(); pressedLocal=""; extGeom=null; flushPending(); updateBar();
   if(was==="hosting-ext") extSend({type:"td-ext-stop"});
   if(notify&&was!=="idle") broadcast({type:"td-guide-ended",name:myName});
 }
@@ -2432,6 +2581,7 @@ function handleData(data){
   /* Compatibilidade com página antiga em cache: os tipos td-control-* são
      tratados como guia com ponteiro — nunca como injeção no sistema. */
   var type=data.type.replace("td-control-","td-guide-");
+  if(data.type==="bye"||data.type==="td-session-ended"){ cleanupGuide(); return; }
   if(type==="td-pointer"){ showPointer(data.x,data.y,data.name,data.role,!!data.guiding); }
   else if(type==="td-guide-request"&&role==="host"){
     ensureUI();
@@ -2461,14 +2611,14 @@ function handleData(data){
     else if(noticeText) { noticeText=""; updateBar(); }
   }
   else if(type==="td-guide-granted"&&role==="viewer"){
-    guideState=data.mode==="extension"?"controlling-ext":"guiding"; noticeText=""; updateBar();
+    guideState=data.mode==="extension"?"controlling-ext":"guiding"; noticeText=""; extGeom=data.geom||null; updateBar();
     var s=stage(); if(s) s.focus();
   }
   else if(type==="td-guide-denied"&&role==="viewer"){
     guideState="idle"; notice("O dono da tela não permitiu a guia com ponteiro. Você continua vendo a tela e pode usar o chat.");
   }
   else if(type==="td-guide-ended"){
-    var was=guideState; guideState="idle"; hideBanner();
+    var was=guideState; guideState="idle"; hideBanner(); extGeom=null; pressedLocal="";
     if(was==="hosting-ext") extSend({type:"td-ext-stop"});
     if(was!=="idle") notice("Guia com ponteiro encerrada.");
     updateBar();
@@ -2486,8 +2636,13 @@ function handleData(data){
     var ev=data.event||{};
     if(guideState==="hosting-ext"){
       /* Aprovado + extensão presente: repassa para injetar só na aba. */
-      if(typeof ev.x==="number"&&typeof ev.y==="number") showPointer(ev.x,ev.y,data.name||"Visitante","viewer",true);
-      extSend({type:"td-ext-input",session:extSession,event:ev}).then(function(r){
+      if(typeof ev.x==="number"&&typeof ev.y==="number") showPointer(typeof ev.sx==="number"?ev.sx:ev.x,typeof ev.sy==="number"?ev.sy:ev.y,data.name||"Visitante","viewer",true);
+      var evOut=ev;
+      if(typeof ev.sx==="number"&&typeof ev.sy==="number"){
+        var vn2=toViewportNorm({x:ev.sx,y:ev.sy});
+        evOut=Object.assign({},ev,{x:vn2.x,y:vn2.y});
+      }
+      extSend({type:"td-ext-input",session:extSession,event:evOut}).then(function(r){
         if(r&&r.ok) ackDelivery(true);
         else ackDelivery(false,(r&&r.error)||"extensão sem resposta");
       });
@@ -2501,12 +2656,28 @@ function handleData(data){
     }
   }
 }
+function cleanupGuide(){
+  var was=guideState;
+  guideState="idle"; hideBanner(); hidePointers(); pressedLocal=""; extGeom=null; flushPending();
+  if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+  conns.clear(); remoteExtOk=false;
+  var bar=$("td-guide-bar"); if(bar) bar.style.display="none";
+  var stg=stage(); if(stg) stg.classList.remove("td-cursor-none");
+}
+window.__tdGuideCleanup=cleanupGuide;
 function registerConn(conn){
   if(!conn||conns.has(conn)) return;
   conns.add(conn);
   conn.on("data",handleData);
   conn.on("open",function(){ updateBar(); if(role==="host") pingExtension(); });
-  conn.on("close",function(){ conns.delete(conn); if(!conns.size){guideState="idle";hideBanner();} updateBar(); });
+  conn.on("close",function(){
+    conns.delete(conn);
+    if(!conns.size){
+      var was=guideState; guideState="idle"; hideBanner(); hidePointers(); extGeom=null; pressedLocal="";
+      if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+    }
+    updateBar();
+  });
   updateBar(); if(role==="host") pingExtension();
 }
 function patchPeer(){
@@ -2594,7 +2765,7 @@ function forgotUI(){
       }).catch(function(){ msg("Não foi possível conectar ao servidor. Tente novamente."); });
   });
 }
-window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showPulse:showPulse,handleData:handleData,pingExtension:pingExtension,
+window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showSelfPointer:showSelfPointer,showPulse:showPulse,handleData:handleData,pingExtension:pingExtension,toViewportNorm:toViewportNorm,cleanupGuide:cleanupGuide,setExtGeom:function(g){extGeom=g},
   getState:function(){return{role:role,guideState:guideState,conns:conns.size,extOk:extOk,remoteExtOk:remoteExtOk}}};
 })();
 </script>

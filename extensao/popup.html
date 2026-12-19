@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>TelaDesk — controle no navegador</title>
+<style>
+body{font-family:system-ui,sans-serif;width:320px;margin:0;padding:16px;color:#1e1b4b}
+h1{font-size:16px;margin:0 0 8px}
+p{font-size:13px;line-height:1.5;color:#44406e}
+#status{font-weight:800;padding:10px 12px;border-radius:10px;background:#eeeafd}
+#status.on{background:#fee2e2;color:#991b1b}
+button{width:100%;border:0;border-radius:999px;padding:11px;font-weight:800;cursor:pointer;background:#dc2626;color:#fff;display:none;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>TelaDesk — controle no navegador</h1>
+<div id="status">Verificando…</div>
+<button id="stop" type="button">Encerrar controle agora</button>
+<p>Esta extensão é o conector <strong>opcional</strong> do TelaDesk: quando você aprova na sessão, a outra pessoa controla <strong>só dentro da aba escolhida</strong> deste navegador — não o sistema operacional nem outros programas.</p>
+<p>Sem a extensão, o TelaDesk continua 100% web: compartilhar tela, chat, ponteiro e guiar com ponteiro, sem instalar nada.</p>
+<script src="popup.js"></script>
+</body>
+</html>

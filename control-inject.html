@@ -1,7 +1,10 @@
 <!-- TelaDesk 100% web: ponteiro remoto + guiar com ponteiro (com aprovação) + recuperação de senha.
      Sem instalador e sem ajudante nativo no fluxo web: o navegador NÃO mexe no mouse/teclado
      do sistema nem de outra aba/app. Quem clica e digita é sempre o dono da tela, seguindo
-     o ponteiro destacado de quem está guiando. -->
+     o ponteiro destacado de quem está guiando.
+     Opcional: se o dono da tela tiver a extensão TelaDesk instalada, a mesma aprovação
+     vira controle real SÓ dentro da aba escolhida do navegador (chrome.debugger).
+     Sem extensão, nada muda: guiar com ponteiro continua sendo o padrão. -->
 <style>
 .hero-art img{object-position:center 55%!important}
 @media(max-width:640px){.hero-art img{object-position:center 48%!important}}
@@ -17,6 +20,7 @@
 #td-guide-bar{position:absolute;z-index:31;left:10px;bottom:10px;display:none;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px)}
 #td-guide-bar button{border:0;border-radius:999px;padding:8px 14px;font:700 13px system-ui,sans-serif;cursor:pointer;background:#7c3aed;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 #td-guide-bar button.danger{background:#dc2626}
+#td-ext-install{display:none;background:rgba(255,255,255,.92);color:#1e1b4b;border-radius:999px;padding:8px 14px;font:700 12.5px system-ui,sans-serif;text-decoration:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 #td-guide-bar .td-badge{background:rgba(124,58,237,.96);color:#fff;font:800 12px/1.4 system-ui,sans-serif;padding:7px 12px;border-radius:14px;display:none;max-width:min(520px,calc(100vw - 40px))}
 #td-guide-banner{position:absolute;z-index:32;inset:auto 10px 54px 10px;display:none;background:rgba(21,15,56,.96);color:#fff;border:1px solid #7c3aed;border-radius:14px;padding:14px 16px;font:600 14px/1.45 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 #td-guide-banner .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
@@ -39,7 +43,10 @@
 (function(){
 "use strict";
 var API="https://nhk2y14dwzfumctknjg1pszp.82.25.77.74.sslip.io";
+var EXT_ID="pbgpgcgiahofpmopdcjnnkcchnengiak";
 var conns=new Set(), role=null, myName="Participante", guideState="idle";
+var extOk=null, remoteExtOk=false, bannerMode="guide", extSession="", lastAckAt=0, lastAckOk=null, pingTicks=0;
+var lastMoveSent=0, pendingMove=null, pendingMoveTimer=null;
 var lastPointerSent=0, pointerTimer=null, pendingPointer=null, pendingTimer=null, noticeText="", noticeUntil=0, keyHintTimer=null;
 function $(id){return document.getElementById(id)}
 function stage(){return $("stage")}
@@ -57,7 +64,47 @@ function toNorm(ev){
   if(x<-0.02||x>1.02||y<-0.02||y>1.02) return null;
   return {x:clamp01(x),y:clamp01(y)};
 }
-function isGuiding(){ return guideState==="guiding"||guideState==="hosting"; }
+function isGuiding(){ return guideState==="guiding"||guideState==="hosting"||guideState==="controlling-ext"||guideState==="hosting-ext"; }
+/* --- extensão opcional (controle só dentro da aba) --- */
+function extSend(msg){
+  return new Promise(function(resolve){
+    try{
+      if(typeof chrome==="undefined"||!chrome.runtime||!chrome.runtime.sendMessage){ resolve(null); return; }
+      chrome.runtime.sendMessage(EXT_ID,msg,function(resp){
+        if(chrome.runtime.lastError||!resp){ resolve(null); return; }
+        resolve(resp);
+      });
+    }catch(e){ resolve(null); }
+  });
+}
+function pingExtension(){
+  if(role!=="host") return Promise.resolve(false);
+  return extSend({type:"td-ext-ping"}).then(function(r){
+    var ok=!!(r&&r.ok&&r.app==="teladesk-extensao");
+    if(ok!==extOk||conns.size>0){ broadcast({type:"td-guide-status",extOk:ok}); }
+    extOk=ok; updateBar(); return ok;
+  });
+}
+function ackDelivery(ok,reason){
+  var now=Date.now();
+  if(ok===lastAckOk&&now-lastAckAt<1000) return;
+  lastAckOk=ok; lastAckAt=now;
+  broadcast({type:"td-control-status",deliveryOk:ok,reason:reason||""});
+}
+function sendControlInput(ev){
+  if(ev.type==="move"){
+    var now=Date.now();
+    if(now-lastMoveSent>=33){ lastMoveSent=now; pendingMove=null; broadcast({type:"td-input",name:myName,event:ev}); }
+    else{ pendingMove=ev;
+      if(!pendingMoveTimer) pendingMoveTimer=setTimeout(function(){
+        pendingMoveTimer=null;
+        if(pendingMove){ lastMoveSent=Date.now(); broadcast({type:"td-input",name:myName,event:pendingMove}); pendingMove=null; }
+      },34);
+    }
+    return;
+  }
+  broadcast({type:"td-input",name:myName,event:ev});
+}
 function ensureUI(){
   var s=stage(); if(!s||$("td-pointer")) return;
   var p=document.createElement("div"); p.id="td-pointer";
@@ -67,7 +114,8 @@ function ensureUI(){
   bar.innerHTML='<span class="td-badge" id="td-badge"></span>'+
     '<button type="button" id="td-request" title="Seu ponteiro fica destacado na tela do dono para indicar onde clicar. Quem clica e digita é o dono da tela — o navegador não mexe no mouse/teclado dele.">Solicitar guiar com ponteiro</button>'+
     '<button type="button" id="td-release" class="danger" style="display:none">Encerrar guia</button>'+
-    '<button type="button" id="td-revoke" class="danger" style="display:none">Encerrar guia</button>';
+    '<button type="button" id="td-revoke" class="danger" style="display:none">Encerrar guia</button>'+
+    '<a id="td-ext-install" href="downloads/TelaDesk-Extensao.zip" download title="Opcional: com a extensão TelaDesk instalada neste navegador, quem você aprovar controla só dentro da aba escolhida. Sem ela, o TelaDesk é 100% web com guiar com ponteiro. Depois de baixar: descompacte, abra chrome://extensions (Edge: edge://extensions), ligue o Modo do desenvolvedor, Carregar sem compactação e selecione a pasta teladesk-extensao.">Controle real na aba (opcional): baixar extensão</a>';
   s.appendChild(bar);
   var b=document.createElement("div"); b.id="td-guide-banner";
   b.innerHTML='<div id="td-banner-text"></div><div class="row"><button type="button" id="td-allow">Permitir guia</button><button type="button" id="td-deny">Negar</button></div>';
@@ -81,8 +129,25 @@ function ensureUI(){
   $("td-release").addEventListener("click",function(){ endGuide(true); });
   $("td-revoke").addEventListener("click",function(){ endGuide(true); });
   $("td-allow").addEventListener("click",function(){
+    if(bannerMode==="extension"&&extOk){
+      extSession="td-"+Date.now()+"-"+Math.floor(Math.random()*1e9);
+      extSend({type:"td-ext-start",session:extSession}).then(function(r){
+        if(r&&r.ok){
+          hideBanner(); guideState="hosting-ext"; lastAckOk=null; updateBar();
+          broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||""});
+        }else{
+          bannerMode="guide";
+          $("td-banner-text").innerHTML="<strong>Não consegui ativar a extensão</strong> ("+esc((r&&r.error)||"sem resposta")+").<br>"+
+            "Deixe aberta a aba que será controlada (não a aba do TelaDesk) e tente de novo — ou permita só a guia com ponteiro, 100% web, sem instalar nada.";
+          $("td-allow").textContent="Permitir guia com ponteiro";
+          $("td-guide-banner").style.display="block";
+          broadcast({type:"td-guide-status",extOk:extOk,extError:(r&&r.error)||"sem_resposta"});
+        }
+      });
+      return;
+    }
     hideBanner(); guideState="hosting"; updateBar();
-    broadcast({type:"td-guide-granted",name:myName});
+    broadcast({type:"td-guide-granted",name:myName,mode:"guide"});
   });
   $("td-deny").addEventListener("click",function(){
     hideBanner(); broadcast({type:"td-guide-denied",name:myName});
@@ -90,6 +155,7 @@ function ensureUI(){
   s.setAttribute("tabindex","0");
   s.addEventListener("mousemove",function(ev){
     var n=toNorm(ev); if(!n) return;
+    if(role==="viewer"&&guideState==="controlling-ext") sendControlInput({type:"move",x:n.x,y:n.y});
     var now=Date.now(); refreshName();
     var msg={type:"td-pointer",x:n.x,y:n.y,name:myName,role:role,guiding:isGuiding()};
     if(now-lastPointerSent>=33){ lastPointerSent=now; pendingPointer=null; broadcast(msg); }
@@ -101,25 +167,43 @@ function ensureUI(){
     }
   });
   s.addEventListener("mousedown",function(ev){
-    if(role!=="viewer"||guideState!=="guiding") return;
+    if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
     showPulse(n.x,n.y);
-    broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:ev.button===2?"right":"left"});
+    if(guideState==="controlling-ext") sendControlInput({type:"down",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
+    else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:ev.button===2?"right":"left"});
   });
+  s.addEventListener("mouseup",function(ev){
+    if(role!=="viewer"||guideState!=="controlling-ext") return;
+    var n=toNorm(ev); if(!n) return; ev.preventDefault();
+    sendControlInput({type:"up",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
+  });
+  s.addEventListener("wheel",function(ev){
+    if(role!=="viewer"||guideState!=="controlling-ext") return;
+    var n=toNorm(ev); if(!n) return; ev.preventDefault();
+    sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:ev.deltaX,deltaY:ev.deltaY});
+  },{passive:false});
   s.addEventListener("dblclick",function(ev){
-    if(role!=="viewer"||guideState!=="guiding") return;
+    if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
     showPulse(n.x,n.y);
-    broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
+    if(guideState==="controlling-ext") sendControlInput({type:"dblclick",x:n.x,y:n.y,button:"left"});
+    else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
   });
   s.addEventListener("contextmenu",function(ev){
-    if(role==="viewer"&&guideState==="guiding") ev.preventDefault();
+    if(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext")) ev.preventDefault();
   });
   document.addEventListener("keydown",function(ev){
-    if(role!=="viewer"||guideState!=="guiding") return;
+    if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var t=ev.target, tag=t&&t.tagName;
     if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||(t&&t.isContentEditable)) return;
-    /* Indicação visual apenas: nada é digitado no computador do dono. */
+    if(guideState==="controlling-ext"){
+      ev.preventDefault();
+      if(ev.key&&ev.key.length===1&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey) sendControlInput({type:"text",text:ev.key});
+      else{var mods=[];if(ev.ctrlKey)mods.push("ctrl");if(ev.metaKey)mods.push("cmd");if(ev.altKey)mods.push("alt");if(ev.shiftKey&&ev.key.length>1)mods.push("shift");mods.push(ev.key.length===1?ev.key.toLowerCase():ev.key);sendControlInput({type:"key",key:mods.join("+")});}
+      return;
+    }
+    /* Guia: indicação visual apenas, nada é digitado no computador do dono. */
     broadcast({type:"td-guide-key",name:myName,key:ev.key});
   });
 }
@@ -159,12 +243,19 @@ function updateBar(){
   ensureUI(); var bar=$("td-guide-bar"); if(!bar) return;
   bar.style.display=conns.size>0?"flex":"none";
   $("td-request").style.display=(role==="viewer"&&guideState==="idle")?"":"none";
-  $("td-release").style.display=(role==="viewer"&&guideState==="guiding")?"":"none";
-  $("td-revoke").style.display=(role==="host"&&guideState==="hosting")?"":"none";
+  $("td-request").textContent=remoteExtOk?"Solicitar controle no navegador":"Solicitar guiar com ponteiro";
+  $("td-release").style.display=(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"))?"":"none";
+  $("td-release").textContent=guideState==="controlling-ext"?"Encerrar controle":"Encerrar guia";
+  $("td-revoke").style.display=(role==="host"&&(guideState==="hosting"||guideState==="hosting-ext"))?"":"none";
+  $("td-revoke").textContent=guideState==="hosting-ext"?"Revogar controle":"Encerrar guia";
+  var inst=$("td-ext-install");
+  if(inst) inst.style.display=(role==="host"&&extOk===false&&conns.size>0&&guideState==="idle")?"":"none";
   var badge=$("td-badge"), text="";
   if(guideState==="requested") text="Aguardando o dono da tela permitir a guia com ponteiro…";
   else if(guideState==="guiding") text="● VOCÊ ESTÁ GUIANDO COM O PONTEIRO — clique no vídeo para marcar onde clicar; quem clica e digita de verdade é o dono da tela.";
   else if(guideState==="hosting") text="● GUIA COM PONTEIRO ATIVA — siga o ponteiro destacado; quem clica e digita é você. O navegador não mexe no seu mouse/teclado.";
+  else if(guideState==="controlling-ext") text="● VOCÊ ESTÁ CONTROLANDO A ABA DO NAVEGADOR do dono da tela (só dentro da aba — não o sistema nem outros programas).";
+  else if(guideState==="hosting-ext") text="● CONTROLE NO NAVEGADOR ATIVO — a outra pessoa controla só a aba escolhida deste navegador. Revogue a qualquer momento.";
   else if(noticeText&&Date.now()<noticeUntil) text=noticeText;
   badge.textContent=text;
   badge.style.display=text?"":"none";
@@ -172,6 +263,7 @@ function updateBar(){
 function hideBanner(){ var b=$("td-guide-banner"); if(b) b.style.display="none"; }
 function endGuide(notify){
   var was=guideState; guideState="idle"; hideBanner(); updateBar();
+  if(was==="hosting-ext") extSend({type:"td-ext-stop"});
   if(notify&&was!=="idle") broadcast({type:"td-guide-ended",name:myName});
 }
 function handleData(data){
@@ -182,14 +274,33 @@ function handleData(data){
   if(type==="td-pointer"){ showPointer(data.x,data.y,data.name,data.role,!!data.guiding); }
   else if(type==="td-guide-request"&&role==="host"){
     ensureUI();
-    $("td-banner-text").innerHTML="<strong>"+esc(data.name||"O visitante")+" quer guiar você com o ponteiro.</strong><br>"+
-      "O ponteiro dele fica destacado na sua tela indicando onde clicar, e o clique dele aparece como um anel no ponto. "+
-      "<strong>Quem clica e digita é você</strong>, seguindo o ponteiro — o navegador não mexe no seu mouse nem no seu teclado. "+
-      "Você pode encerrar a guia a qualquer momento.";
-    $("td-guide-banner").style.display="block";
+    pingExtension().then(function(ok){
+      bannerMode=ok?"extension":"guide";
+      if(ok){
+        $("td-banner-text").innerHTML="<strong>"+esc(data.name||"O visitante")+" quer controlar uma aba deste navegador.</strong><br>"+
+          "Você tem a extensão TelaDesk instalada: ao permitir, ele controla <strong>só dentro da aba escolhida</strong> "+
+          "(a aba ativa que não é o TelaDesk) — <strong>não</strong> o sistema operacional nem outros programas. "+
+          "Deixe essa aba aberta. Você pode revogar a qualquer momento, e o Chrome mostra o aviso de depuração na aba controlada.";
+        $("td-allow").textContent="Permitir controle no navegador";
+      }else{
+        $("td-banner-text").innerHTML="<strong>"+esc(data.name||"O visitante")+" quer guiar você com o ponteiro.</strong><br>"+
+          "O ponteiro dele fica destacado na sua tela indicando onde clicar, e o clique dele aparece como um anel no ponto. "+
+          "<strong>Quem clica e digita é você</strong>, seguindo o ponteiro — o navegador não mexe no seu mouse nem no seu teclado. "+
+          "Você pode encerrar a guia a qualquer momento.";
+        $("td-allow").textContent="Permitir guia";
+      }
+      $("td-guide-banner").style.display="block";
+    });
+  }
+  else if(type==="td-guide-status"&&role==="viewer"){
+    remoteExtOk=!!data.extOk; updateBar();
+  }
+  else if(data.type==="td-control-status"&&role==="viewer"&&guideState==="controlling-ext"){
+    if(data.deliveryOk===false) notice("⚠ Controle aprovado, mas o evento foi recusado pela extensão: "+esc(data.reason||"erro")+".");
+    else if(noticeText) { noticeText=""; updateBar(); }
   }
   else if(type==="td-guide-granted"&&role==="viewer"){
-    guideState="guiding"; noticeText=""; updateBar();
+    guideState=data.mode==="extension"?"controlling-ext":"guiding"; noticeText=""; updateBar();
     var s=stage(); if(s) s.focus();
   }
   else if(type==="td-guide-denied"&&role==="viewer"){
@@ -197,6 +308,7 @@ function handleData(data){
   }
   else if(type==="td-guide-ended"){
     var was=guideState; guideState="idle"; hideBanner();
+    if(was==="hosting-ext") extSend({type:"td-ext-stop"});
     if(was!=="idle") notice("Guia com ponteiro encerrada.");
     updateBar();
   }
@@ -210,9 +322,18 @@ function handleData(data){
     showKeyHint(data.name,data.key);
   }
   else if(data.type==="td-input"&&role==="host"){
-    /* Página antiga: vira só indicação visual, nada é injetado no sistema. */
-    if(guideState!=="hosting") return;
     var ev=data.event||{};
+    if(guideState==="hosting-ext"){
+      /* Aprovado + extensão presente: repassa para injetar só na aba. */
+      if(typeof ev.x==="number"&&typeof ev.y==="number") showPointer(ev.x,ev.y,data.name||"Visitante","viewer",true);
+      extSend({type:"td-ext-input",session:extSession,event:ev}).then(function(r){
+        if(r&&r.ok) ackDelivery(true);
+        else ackDelivery(false,(r&&r.error)||"extensão sem resposta");
+      });
+      return;
+    }
+    /* Sem extensão/aprovação de controle: só indicação visual. */
+    if(guideState!=="hosting") return;
     if(typeof ev.x==="number"&&typeof ev.y==="number"){
       showPointer(ev.x,ev.y,data.name||"Visitante","viewer",true);
       if(ev.type==="down"||ev.type==="dblclick") showPulse(ev.x,ev.y);
@@ -223,9 +344,9 @@ function registerConn(conn){
   if(!conn||conns.has(conn)) return;
   conns.add(conn);
   conn.on("data",handleData);
-  conn.on("open",updateBar);
+  conn.on("open",function(){ updateBar(); if(role==="host") pingExtension(); });
   conn.on("close",function(){ conns.delete(conn); if(!conns.size){guideState="idle";hideBanner();} updateBar(); });
-  updateBar();
+  updateBar(); if(role==="host") pingExtension();
 }
 function patchPeer(){
   if(!window.Peer||window.__tdPatched) return;
@@ -236,7 +357,7 @@ function patchPeer(){
     /* Papel sempre atualizado a cada Peer criado (trocar de papel na mesma
        página não pode manter o papel anterior). */
     role=(typeof id==="string"&&id.indexOf("teladesk-muse-v1-")===0)?"host":"viewer";
-    guideState="idle"; hideBanner(); updateBar();
+    guideState="idle"; hideBanner(); remoteExtOk=false; updateBar(); if(role==="host") pingExtension();
     var origConnect=peer.connect.bind(peer);
     peer.connect=function(){ var c=origConnect.apply(null,arguments); registerConn(c); return c; };
     peer.on("connection",registerConn);
@@ -250,7 +371,7 @@ function refreshName(){
   var v=(role==="host"&&h&&h.value)||(j&&j.value)||(h&&h.value);
   if(v&&v.trim()) myName=v.trim();
 }
-setInterval(function(){ ensureUI(); patchPeer(); refreshName(); updateBar(); },800);
+setInterval(function(){ ensureUI(); patchPeer(); refreshName(); updateBar(); if(role==="host"&&++pingTicks>=12){pingTicks=0;pingExtension();} },800);
 document.addEventListener("DOMContentLoaded",function(){ ensureUI(); patchPeer(); forgotUI(); });
 if(document.readyState!=="loading"){ ensureUI(); patchPeer(); forgotUI(); }
 
@@ -312,7 +433,7 @@ function forgotUI(){
       }).catch(function(){ msg("Não foi possível conectar ao servidor. Tente novamente."); });
   });
 }
-window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showPulse:showPulse,handleData:handleData,
-  getState:function(){return{role:role,guideState:guideState,conns:conns.size}}};
+window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showPulse:showPulse,handleData:handleData,pingExtension:pingExtension,
+  getState:function(){return{role:role,guideState:guideState,conns:conns.size,extOk:extOk,remoteExtOk:remoteExtOk}}};
 })();
 </script>

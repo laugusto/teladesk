@@ -1,6 +1,6 @@
 # TelaDesk — textos prontos para o Microsoft Edge Add-ons
 
-> Prioridade: Edge Add-ons (gratuito). Chrome Web Store fica como passo futuro opcional.
+> Edge Add-ons (gratuito). Chrome Web Store também aprovada (US$ 5): ver `textos-ficha-chrome.md`.
 
 ## Nome / título
 TelaDesk — Controle no navegador
@@ -49,3 +49,15 @@ A extensão não coleta, não vende e não compartilha dados pessoais, históric
 4. Só após a aprovação a extensão anexa o debugger na aba aprovada e injeta mouse/teclado. O aviso de depuração do Edge e o selo ON no ícone ficam visíveis.
 5. Revogar na sessão ou clicar em "Encerrar controle agora" no popup desanexa imediatamente.
 6. A extensão não controla o sistema operacional nem outros programas, não usa host nativo e só aceita mensagens de https://laugusto.github.io/*.
+
+## Termos de busca (até 7, máx. 30 caracteres cada — colar no Partner Center)
+1. compartilhamento de tela
+2. controle remoto
+3. suporte remoto
+4. tela compartilhada
+5. acesso remoto navegador
+6. ajuda remota
+7. teladesk
+
+## Logo da loja
+`logo-loja-300x300.png` (300x300, tamanho recomendado pelo Edge Add-ons; mínimo é 128x128).

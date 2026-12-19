@@ -2109,6 +2109,9 @@
         var info = { role: state.role, screenWidth: window.screen ? window.screen.width : 0,
           screenHeight: window.screen ? window.screen.height : 0,
           devicePixelRatio: window.devicePixelRatio || 1,
+          innerWidth: window.innerWidth || 0, innerHeight: window.innerHeight || 0,
+          outerWidth: window.outerWidth || 0, outerHeight: window.outerHeight || 0,
+          screenX: window.screenX || 0, screenY: window.screenY || 0,
           displaySurface: "", width: 0, height: 0 };
         try {
           var vt = state.screenStream && state.screenStream.getVideoTracks()[0];
@@ -2235,7 +2238,7 @@ var conns=new Set(), role=null, myName="Participante", guideState="idle";
 var extOk=null, remoteExtOk=false, bannerMode="guide", extSession="", lastAckAt=0, lastAckOk=null, pingTicks=0;
 var lastMoveSent=0, pendingMove=null, pendingMoveTimer=null;
 var lastPointerSent=0, pointerTimer=null, pendingPointer=null, pendingTimer=null, noticeText="", noticeUntil=0, keyHintTimer=null;
-var extGeom=null, selfTimer=null, pressedLocal="", lastDownAt=0, lastDownX=-1, lastDownY=-1, lastDownButton="";
+var extGeom=null, extDiag=null, extVersion="", selfTimer=null, pressedLocal="", lastDownAt=0, lastDownX=-1, lastDownY=-1, lastDownButton="";
 function modsOf(ev){ return (ev.altKey?1:0)|(ev.ctrlKey?2:0)|(ev.metaKey?4:0)|(ev.shiftKey?8:0); }
 function toNormClamped(ev){
   var vr=videoRect(); if(!vr||!vr.width) return null;
@@ -2250,6 +2253,39 @@ function toViewportNorm(n){
   var r=extGeom.rect;
   if(!r.width||!r.height) return {x:n.x,y:n.y};
   return {x:clamp01((n.x-r.left)/r.width), y:clamp01((n.y-r.top)/r.height)};
+}
+/* Geometria calculada no próprio site do anfitrião, com a janela dele
+   (a aba controlada costuma estar na mesma janela). É a reserva quando a
+   extensão instalada é antiga e não devolve geometria: sem ela, o clique
+   ia direto da imagem compartilhada para a aba e caía abaixo/à direita
+   (ex.: clicar em "Suplementos" e selecionar "Basic"). */
+function computeHostGeom(cap){
+  if(!cap||cap.displaySurface==="browser"||!cap.displaySurface)
+    return {direct:true,source:"site",rect:{left:0,top:0,width:1,height:1},diag:cap||{}};
+  var iw=cap.innerWidth,ih=cap.innerHeight,ow=cap.outerWidth,oh=cap.outerHeight;
+  if(!iw||!ih||!ow||!oh||ow<iw||oh<ih)
+    return {direct:true,fallback:true,source:"site",rect:{left:0,top:0,width:1,height:1},diag:cap};
+  var frame=ow-iw, side=frame<=40?frame/2:0, topChrome=Math.max(0,oh-ih), rect;
+  if(cap.displaySurface==="window"){
+    rect={left:side/ow,top:topChrome/oh,width:iw/ow,height:ih/oh};
+  }else if(cap.screenWidth&&cap.screenHeight){
+    rect={left:((cap.screenX||0)+side)/cap.screenWidth,
+      top:((cap.screenY||0)+topChrome)/cap.screenHeight,
+      width:iw/cap.screenWidth,height:ih/cap.screenHeight};
+  }else return {direct:true,fallback:true,source:"site",rect:{left:0,top:0,width:1,height:1},diag:cap};
+  var ok=rect.width>0.05&&rect.height>0.05&&rect.width<=1.02&&rect.height<=1.02&&
+    rect.left>-0.05&&rect.top>-0.05&&rect.left+rect.width<1.08&&rect.top+rect.height<1.08;
+  if(!ok) return {direct:true,fallback:true,source:"site",rect:{left:0,top:0,width:1,height:1},diag:cap};
+  rect.left=Math.max(0,Math.min(1,rect.left)); rect.top=Math.max(0,Math.min(1,rect.top));
+  return {direct:false,source:"site",rect:rect,diag:cap};
+}
+function geomDiagText(){
+  if(!extGeom) return "";
+  var d=extGeom.diag||extDiag||{}, r=extGeom.rect||{};
+  var pct=function(v){return Math.round((Number(v)||0)*100)+"%"};
+  return "alinhamento: "+(d.surface||d.displaySurface||"?")+
+    " aba "+pct(r.left)+","+pct(r.top)+" "+pct(r.width)+"x"+pct(r.height)+
+    (extVersion?" ext "+extVersion:"")+(extGeom.fallback?" (direto)":"");
 }
 function flushPending(){
   pendingMove=null; pendingPointer=null;
@@ -2341,8 +2377,9 @@ function ackDelivery(ok,reason){
 }
 function sendControlInput(ev){
   if(typeof ev.x==="number"&&typeof ev.y==="number"){
-    var vn=toViewportNorm(ev);
-    ev=Object.assign({},ev,{x:vn.x,y:vn.y,sx:ev.x,sy:ev.y});
+    /* Só a coordenada crua da imagem compartilhada. Quem transforma
+       imagem->aba é o anfitrião, uma única vez, com a geometria atual. */
+    ev=Object.assign({},ev,{sx:ev.x,sy:ev.y});
   }
   if(ev.type==="move"){
     var now=Date.now();
@@ -2389,10 +2426,15 @@ function ensureUI(){
   $("td-allow").addEventListener("click",function(){
     if(bannerMode==="extension"&&extOk){
       extSession="td-"+Date.now()+"-"+Math.floor(Math.random()*1e9);
-      extSend({type:"td-ext-start",session:extSession,capture:(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null)}).then(function(r){
+      var capInfo=(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null);
+      extSend({type:"td-ext-start",session:extSession,capture:capInfo}).then(function(r){
         if(r&&r.ok){
-          hideBanner(); guideState="hosting-ext"; lastAckOk=null; extGeom=r.geom||null; updateBar();
-          broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||"",geom:extGeom});
+          hideBanner(); guideState="hosting-ext"; lastAckOk=null;
+          extVersion=r.version||"";
+          extGeom=(r.geom&&!r.geom.fallback)?r.geom:computeHostGeom(capInfo);
+          extDiag=(extGeom&&extGeom.diag)||capInfo;
+          updateBar();
+          broadcast({type:"td-guide-granted",name:myName,mode:"extension",tabTitle:r.tabTitle||"",tabHost:r.tabHost||"",geom:extGeom,extVersion:extVersion});
         }else{
           bannerMode="guide";
           $("td-banner-text").innerHTML="<strong>Não consegui ativar a extensão</strong> ("+esc((r&&r.error)||"sem resposta")+").<br>"+
@@ -2567,7 +2609,10 @@ function updateBar(){
   else if(guideState==="controlling-ext") text="● VOCÊ ESTÁ CONTROLANDO A ABA DO NAVEGADOR do dono da tela (só dentro da aba — não o sistema nem outros programas).";
   else if(guideState==="hosting-ext") text="● CONTROLE NO NAVEGADOR ATIVO — a outra pessoa controla só a aba escolhida deste navegador. Revogue a qualquer momento.";
   else if(noticeText&&Date.now()<noticeUntil) text=noticeText;
+  if((guideState==="controlling-ext"||guideState==="hosting-ext")&&extGeom)
+    text+=" ["+geomDiagText()+"]";
   badge.textContent=text;
+  badge.title=geomDiagText();
   badge.style.display=text?"":"none";
 }
 function hideBanner(){ var b=$("td-guide-banner"); if(b) b.style.display="none"; }
@@ -2611,7 +2656,7 @@ function handleData(data){
     else if(noticeText) { noticeText=""; updateBar(); }
   }
   else if(type==="td-guide-granted"&&role==="viewer"){
-    guideState=data.mode==="extension"?"controlling-ext":"guiding"; noticeText=""; extGeom=data.geom||null; updateBar();
+    guideState=data.mode==="extension"?"controlling-ext":"guiding"; noticeText=""; extGeom=data.geom||null; extDiag=(extGeom&&extGeom.diag)||null; extVersion=data.extVersion||""; updateBar();
     var s=stage(); if(s) s.focus();
   }
   else if(type==="td-guide-denied"&&role==="viewer"){
@@ -2639,8 +2684,14 @@ function handleData(data){
       if(typeof ev.x==="number"&&typeof ev.y==="number") showPointer(typeof ev.sx==="number"?ev.sx:ev.x,typeof ev.sy==="number"?ev.sy:ev.y,data.name||"Visitante","viewer",true);
       var evOut=ev;
       if(typeof ev.sx==="number"&&typeof ev.sy==="number"){
+        /* Janela pode ter movido/redimensionado: geometria do site é
+           recalculada a cada clique; a da extensão, a cada evento dela. */
+        if(extGeom&&extGeom.source==="site"&&typeof window.__tdCaptureInfo==="function"){
+          var fresh=computeHostGeom(window.__tdCaptureInfo());
+          if(fresh&&!fresh.fallback) extGeom=fresh;
+        }
         var vn2=toViewportNorm({x:ev.sx,y:ev.sy});
-        evOut=Object.assign({},ev,{x:vn2.x,y:vn2.y});
+        evOut=Object.assign({},ev,{x:vn2.x,y:vn2.y,mapped:true});
       }
       extSend({type:"td-ext-input",session:extSession,event:evOut}).then(function(r){
         if(r&&r.ok) ackDelivery(true);

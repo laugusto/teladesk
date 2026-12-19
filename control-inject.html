@@ -1,20 +1,28 @@
-<!-- TelaDesk: ponteiro remoto + controle com aprovação + recuperação de senha -->
+<!-- TelaDesk 100% web: ponteiro remoto + guiar com ponteiro (com aprovação) + recuperação de senha.
+     Sem instalador e sem ajudante nativo no fluxo web: o navegador NÃO mexe no mouse/teclado
+     do sistema nem de outra aba/app. Quem clica e digita é sempre o dono da tela, seguindo
+     o ponteiro destacado de quem está guiando. -->
 <style>
 .hero-art img{object-position:center 55%!important}
 @media(max-width:640px){.hero-art img{object-position:center 48%!important}}
 #td-pointer{position:absolute;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s;transform:translate(-2px,-2px);will-change:left,top}
 #td-pointer .td-arrow{width:22px;height:22px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+#td-pointer.guiding .td-arrow{width:34px;height:34px;filter:drop-shadow(0 0 6px rgba(124,58,237,.95)) drop-shadow(0 2px 4px rgba(0,0,0,.55))}
 #td-pointer .td-name{display:inline-block;margin-left:14px;margin-top:-4px;background:#7c3aed;color:#fff;font:700 11px/1.5 system-ui,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:top}
 #td-pointer.host .td-name{background:#ea580c}
-#td-control-bar{position:absolute;z-index:31;left:10px;bottom:10px;display:none;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px)}
-#td-control-bar button{border:0;border-radius:999px;padding:8px 14px;font:700 13px system-ui,sans-serif;cursor:pointer;background:#7c3aed;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}
-#td-control-bar button.danger{background:#dc2626}
-#td-control-bar button.ghost{background:rgba(255,255,255,.92);color:#1e1b4b}
-#td-control-bar .td-badge{background:rgba(220,38,38,.95);color:#fff;font:800 12px system-ui,sans-serif;padding:7px 12px;border-radius:999px;display:none}
-#td-control-banner{position:absolute;z-index:32;inset:auto 10px 54px 10px;display:none;background:rgba(21,15,56,.96);color:#fff;border:1px solid #7c3aed;border-radius:14px;padding:14px 16px;font:600 14px/1.45 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-#td-control-banner .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#td-control-banner button{border:0;border-radius:999px;padding:8px 16px;font:700 13px system-ui,sans-serif;cursor:pointer}
+#td-pointer.guiding .td-name{font-size:12.5px;padding:2px 10px}
+.td-pulse{position:absolute;z-index:29;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid #7c3aed;border-radius:50%;pointer-events:none;animation:td-pulse .9s ease-out forwards}
+.td-pulse::after{content:"";position:absolute;inset:4px;background:#7c3aed;border-radius:50%}
+@keyframes td-pulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(3.2);opacity:0}}
+#td-guide-bar{position:absolute;z-index:31;left:10px;bottom:10px;display:none;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px)}
+#td-guide-bar button{border:0;border-radius:999px;padding:8px 14px;font:700 13px system-ui,sans-serif;cursor:pointer;background:#7c3aed;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+#td-guide-bar button.danger{background:#dc2626}
+#td-guide-bar .td-badge{background:rgba(124,58,237,.96);color:#fff;font:800 12px/1.4 system-ui,sans-serif;padding:7px 12px;border-radius:14px;display:none;max-width:min(520px,calc(100vw - 40px))}
+#td-guide-banner{position:absolute;z-index:32;inset:auto 10px 54px 10px;display:none;background:rgba(21,15,56,.96);color:#fff;border:1px solid #7c3aed;border-radius:14px;padding:14px 16px;font:600 14px/1.45 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+#td-guide-banner .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#td-guide-banner button{border:0;border-radius:999px;padding:8px 16px;font:700 13px system-ui,sans-serif;cursor:pointer}
 #td-allow{background:#16a34a;color:#fff}#td-deny{background:#fff;color:#1e1b4b}
+#td-key-hint{position:absolute;z-index:31;top:10px;left:50%;transform:translateX(-50%);display:none;background:rgba(21,15,56,.94);color:#fff;font:700 12.5px system-ui,sans-serif;padding:7px 14px;border-radius:999px;max-width:calc(100% - 20px);text-align:center}
 #td-forgot-link{display:block;margin:10px auto 0;background:none;border:0;color:#7c3aed;font:700 13.5px system-ui,sans-serif;cursor:pointer;text-decoration:underline}
 #td-forgot-modal{position:fixed;z-index:999;inset:0;display:none;align-items:center;justify-content:center;background:rgba(13,10,36,.62);padding:18px}
 #td-forgot-card{background:#fff;color:#1e1b4b;border-radius:18px;max-width:420px;width:100%;padding:22px;font-family:system-ui,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,.4)}
@@ -31,11 +39,12 @@
 (function(){
 "use strict";
 var API="https://nhk2y14dwzfumctknjg1pszp.82.25.77.74.sslip.io";
-var HELPER="http://127.0.0.1:47821";
-var conns=new Set(), role=null, myName="Participante", controlState="idle", helperOk=null, lastPointerSent=0, pointerTimer=null, sessionCode="";
+var conns=new Set(), role=null, myName="Participante", guideState="idle";
+var lastPointerSent=0, pointerTimer=null, pendingPointer=null, pendingTimer=null, noticeText="", noticeUntil=0, keyHintTimer=null;
 function $(id){return document.getElementById(id)}
 function stage(){return $("stage")}
 function clamp01(v){return Math.max(0,Math.min(1,v))}
+function esc(s){return String(s||"").replace(/[<>&"]/g,"")}
 function videoRect(){
   var s=stage(),v=$("mainVideo"); if(!s||!v) return null;
   var r=s.getBoundingClientRect(), vw=v.videoWidth||16, vh=v.videoHeight||9;
@@ -48,149 +57,166 @@ function toNorm(ev){
   if(x<-0.02||x>1.02||y<-0.02||y>1.02) return null;
   return {x:clamp01(x),y:clamp01(y)};
 }
+function isGuiding(){ return guideState==="guiding"||guideState==="hosting"; }
 function ensureUI(){
   var s=stage(); if(!s||$("td-pointer")) return;
   var p=document.createElement("div"); p.id="td-pointer";
   p.innerHTML='<svg class="td-arrow" viewBox="0 0 24 24"><path d="M4 2 L20 12 L12.5 13.5 L16 21 L12.8 22.5 L9.5 15 L4 19 Z" fill="#7c3aed" stroke="#fff" stroke-width="1.6"/></svg><span class="td-name"></span>';
   s.appendChild(p);
-  var bar=document.createElement("div"); bar.id="td-control-bar";
-  bar.innerHTML='<span class="td-badge" id="td-badge">● CONTROLE REMOTO ATIVO</span>'+
-    '<button type="button" id="td-request">Solicitar controle</button>'+
-    '<button type="button" id="td-release" class="danger" style="display:none">Encerrar controle</button>'+
-    '<button type="button" id="td-revoke" class="danger" style="display:none">Revogar controle</button>';
+  var bar=document.createElement("div"); bar.id="td-guide-bar";
+  bar.innerHTML='<span class="td-badge" id="td-badge"></span>'+
+    '<button type="button" id="td-request" title="Seu ponteiro fica destacado na tela do dono para indicar onde clicar. Quem clica e digita é o dono da tela — o navegador não mexe no mouse/teclado dele.">Solicitar guiar com ponteiro</button>'+
+    '<button type="button" id="td-release" class="danger" style="display:none">Encerrar guia</button>'+
+    '<button type="button" id="td-revoke" class="danger" style="display:none">Encerrar guia</button>';
   s.appendChild(bar);
-  var b=document.createElement("div"); b.id="td-control-banner";
-  b.innerHTML='<div id="td-banner-text"></div><div class="row"><button type="button" id="td-allow">Permitir controle</button><button type="button" id="td-deny">Negar</button></div>';
+  var b=document.createElement("div"); b.id="td-guide-banner";
+  b.innerHTML='<div id="td-banner-text"></div><div class="row"><button type="button" id="td-allow">Permitir guia</button><button type="button" id="td-deny">Negar</button></div>';
   s.appendChild(b);
+  var kh=document.createElement("div"); kh.id="td-key-hint"; s.appendChild(kh);
   $("td-request").addEventListener("click",function(){
-    controlState="requested"; updateBar();
-    broadcast({type:"td-control-request",name:myName});
+    if(guideState!=="idle") return;
+    guideState="requested"; noticeText=""; refreshName(); updateBar();
+    broadcast({type:"td-guide-request",name:myName});
   });
-  $("td-release").addEventListener("click",function(){ endControl("viewer"); });
-  $("td-revoke").addEventListener("click",function(){ endControl("host"); });
+  $("td-release").addEventListener("click",function(){ endGuide(true); });
+  $("td-revoke").addEventListener("click",function(){ endGuide(true); });
   $("td-allow").addEventListener("click",function(){
-    hideBanner(); controlState="hosting"; updateBar(); checkHelper();
-    broadcast({type:"td-control-granted",name:myName});
+    hideBanner(); guideState="hosting"; updateBar();
+    broadcast({type:"td-guide-granted",name:myName});
   });
   $("td-deny").addEventListener("click",function(){
-    hideBanner(); broadcast({type:"td-control-denied",name:myName});
+    hideBanner(); broadcast({type:"td-guide-denied",name:myName});
   });
   s.setAttribute("tabindex","0");
   s.addEventListener("mousemove",function(ev){
     var n=toNorm(ev); if(!n) return;
-    var now=Date.now();
-    if(now-lastPointerSent>=33){
-      lastPointerSent=now;
-      broadcast({type:"td-pointer",x:n.x,y:n.y,name:myName,role:role});
+    var now=Date.now(); refreshName();
+    var msg={type:"td-pointer",x:n.x,y:n.y,name:myName,role:role,guiding:isGuiding()};
+    if(now-lastPointerSent>=33){ lastPointerSent=now; pendingPointer=null; broadcast(msg); }
+    else{ pendingPointer=msg;
+      if(!pendingTimer) pendingTimer=setTimeout(function(){
+        pendingTimer=null;
+        if(pendingPointer){ lastPointerSent=Date.now(); broadcast(pendingPointer); pendingPointer=null; }
+      },34);
     }
-    if(role==="viewer"&&controlState==="controlling") sendInput({type:"move",x:n.x,y:n.y});
   });
   s.addEventListener("mousedown",function(ev){
-    if(role!=="viewer"||controlState!=="controlling") return;
-    var n=toNorm(ev); if(!n) return; ev.preventDefault(); s.focus();
-    sendInput({type:"down",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
-  });
-  s.addEventListener("mouseup",function(ev){
-    if(role!=="viewer"||controlState!=="controlling") return;
+    if(role!=="viewer"||guideState!=="guiding") return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
-    sendInput({type:"up",x:n.x,y:n.y,button:ev.button===2?"right":(ev.button===1?"middle":"left")});
+    showPulse(n.x,n.y);
+    broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:ev.button===2?"right":"left"});
   });
   s.addEventListener("dblclick",function(ev){
-    if(role!=="viewer"||controlState!=="controlling") return;
-    var n=toNorm(ev); if(n) sendInput({type:"dblclick",x:n.x,y:n.y,button:"left"});
+    if(role!=="viewer"||guideState!=="guiding") return;
+    var n=toNorm(ev); if(!n) return; ev.preventDefault();
+    showPulse(n.x,n.y);
+    broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
   });
   s.addEventListener("contextmenu",function(ev){
-    if(role==="viewer"&&controlState==="controlling") ev.preventDefault();
+    if(role==="viewer"&&guideState==="guiding") ev.preventDefault();
   });
-  s.addEventListener("wheel",function(ev){
-    if(role!=="viewer"||controlState!=="controlling") return;
-    var n=toNorm(ev); if(!n) return; ev.preventDefault();
-    sendInput({type:"wheel",x:n.x,y:n.y,deltaY:ev.deltaY});
-  },{passive:false});
-  s.addEventListener("keydown",function(ev){
-    if(role!=="viewer"||controlState!=="controlling") return;
-    ev.preventDefault();
-    if(ev.key&&ev.key.length===1&&!ev.ctrlKey&&!ev.metaKey) sendInput({type:"text",text:ev.key});
-    else sendInput({type:"key",key:ev.key});
+  document.addEventListener("keydown",function(ev){
+    if(role!=="viewer"||guideState!=="guiding") return;
+    var t=ev.target, tag=t&&t.tagName;
+    if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||(t&&t.isContentEditable)) return;
+    /* Indicação visual apenas: nada é digitado no computador do dono. */
+    broadcast({type:"td-guide-key",name:myName,key:ev.key});
   });
 }
-function showPointer(x,y,name,fromRole){
+function showPointer(x,y,name,fromRole,guiding){
   ensureUI(); var p=$("td-pointer"), s=stage(); if(!p||!s) return;
   var vr=videoRect(); if(!vr) return;
   p.style.left=((vr.left-vr.stage.left)+x*vr.width)+"px";
   p.style.top=((vr.top-vr.stage.top)+y*vr.height)+"px";
-  p.className=fromRole==="host"?"host":"";
+  p.className=(fromRole==="host"?"host":"")+(guiding?" guiding":"");
   p.querySelector(".td-name").textContent=name||"Participante";
   p.querySelector(".td-arrow path").setAttribute("fill",fromRole==="host"?"#ea580c":"#7c3aed");
   p.style.opacity="1";
   clearTimeout(pointerTimer);
-  pointerTimer=setTimeout(function(){p.style.opacity="0"},3000);
+  pointerTimer=setTimeout(function(){p.style.opacity="0"},guiding?6000:3000);
+}
+function showPulse(x,y){
+  ensureUI(); var s=stage(); if(!s) return;
+  var vr=videoRect(); if(!vr) return;
+  var d=document.createElement("div"); d.className="td-pulse";
+  d.style.left=((vr.left-vr.stage.left)+x*vr.width)+"px";
+  d.style.top=((vr.top-vr.stage.top)+y*vr.height)+"px";
+  s.appendChild(d);
+  setTimeout(function(){ if(d.parentNode) d.parentNode.removeChild(d); },950);
+}
+function showKeyHint(name,key){
+  ensureUI(); var kh=$("td-key-hint"); if(!kh) return;
+  kh.textContent=esc(name||"Visitante")+" indicou a tecla “"+esc(key||"")+"” — quem digita é você.";
+  kh.style.display="block";
+  clearTimeout(keyHintTimer);
+  keyHintTimer=setTimeout(function(){kh.style.display="none"},2800);
 }
 function broadcast(msg){
   conns.forEach(function(c){ try{ if(c.open) c.send(msg); }catch(e){} });
 }
-function sendInput(ev){
-  broadcast({type:"td-input",name:myName,event:{type:ev.type,x:ev.x,y:ev.y,button:ev.button,deltaY:ev.deltaY,key:ev.key,text:ev.text}});
-}
+function notice(text){ noticeText=text; noticeUntil=Date.now()+7000; updateBar(); }
 function updateBar(){
-  ensureUI(); var bar=$("td-control-bar"); if(!bar) return;
-  var connected=conns.size>0;
-  bar.style.display=connected?"flex":"none";
-  $("td-request").style.display=(role==="viewer"&&(controlState==="idle"))?"":"none";
-  $("td-request").textContent=controlState==="requested"?"Aguardando aprovação…":"Solicitar controle";
-  if(controlState==="requested") $("td-request").style.display="";
-  $("td-release").style.display=(role==="viewer"&&controlState==="controlling")?"":"none";
-  $("td-revoke").style.display=(role==="host"&&controlState==="hosting")?"":"none";
-  $("td-badge").style.display=(controlState==="controlling"||controlState==="hosting")?"":"none";
-  $("td-badge").textContent=controlState==="hosting"?"● CONTROLE REMOTO ATIVO — outra pessoa está controlando":"● VOCÊ ESTÁ CONTROLANDO A TELA";
+  ensureUI(); var bar=$("td-guide-bar"); if(!bar) return;
+  bar.style.display=conns.size>0?"flex":"none";
+  $("td-request").style.display=(role==="viewer"&&guideState==="idle")?"":"none";
+  $("td-release").style.display=(role==="viewer"&&guideState==="guiding")?"":"none";
+  $("td-revoke").style.display=(role==="host"&&guideState==="hosting")?"":"none";
+  var badge=$("td-badge"), text="";
+  if(guideState==="requested") text="Aguardando o dono da tela permitir a guia com ponteiro…";
+  else if(guideState==="guiding") text="● VOCÊ ESTÁ GUIANDO COM O PONTEIRO — clique no vídeo para marcar onde clicar; quem clica e digita de verdade é o dono da tela.";
+  else if(guideState==="hosting") text="● GUIA COM PONTEIRO ATIVA — siga o ponteiro destacado; quem clica e digita é você. O navegador não mexe no seu mouse/teclado.";
+  else if(noticeText&&Date.now()<noticeUntil) text=noticeText;
+  badge.textContent=text;
+  badge.style.display=text?"":"none";
 }
-function hideBanner(){ var b=$("td-control-banner"); if(b) b.style.display="none"; }
-function endControl(who){
-  var was=controlState; controlState="idle"; hideBanner(); updateBar();
-  if(was!=="idle") broadcast({type:"td-control-ended",name:myName});
-}
-function checkHelper(){
-  fetch(HELPER+"/health").then(function(r){return r.json()}).then(function(d){
-    helperOk=!!(d&&d.ok);
-    if(!helperOk) helperWarn();
-  }).catch(function(){ helperOk=false; helperWarn(); });
-}
-function helperWarn(){
-  var b=$("td-control-banner"); if(!b) return;
-  $("td-banner-text").innerHTML="<strong>Controle aprovado, mas o ajudante nativo não foi detectado neste computador.</strong><br>O navegador sozinho não controla o mouse/teclado do sistema. Abra o TelaDesk pelo executável Windows/macOS (com o ajudante) para o controle funcionar de verdade. O ponteiro continua visível.";
-  b.querySelector(".row").style.display="none"; b.style.display="block";
-  setTimeout(function(){ b.style.display="none"; b.querySelector(".row").style.display="flex"; },9000);
-}
-function forwardToHelper(ev){
-  ev.session=sessionCode;
-  fetch(HELPER+"/input",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(ev)})
-    .then(function(r){ if(!r.ok&&helperOk!==false){helperOk=false;helperWarn();} })
-    .catch(function(){ if(helperOk!==false){helperOk=false;helperWarn();} });
+function hideBanner(){ var b=$("td-guide-banner"); if(b) b.style.display="none"; }
+function endGuide(notify){
+  var was=guideState; guideState="idle"; hideBanner(); updateBar();
+  if(notify&&was!=="idle") broadcast({type:"td-guide-ended",name:myName});
 }
 function handleData(data){
-  if(!data||typeof data.type!=="string"||data.type.indexOf("td-")!==0) return;
-  if(data.type==="td-pointer"){ showPointer(data.x,data.y,data.name,data.role); }
-  else if(data.type==="td-control-request"&&role==="host"){
+  if(!data||typeof data.type!=="string") return;
+  /* Compatibilidade com página antiga em cache: os tipos td-control-* são
+     tratados como guia com ponteiro — nunca como injeção no sistema. */
+  var type=data.type.replace("td-control-","td-guide-");
+  if(type==="td-pointer"){ showPointer(data.x,data.y,data.name,data.role,!!data.guiding); }
+  else if(type==="td-guide-request"&&role==="host"){
     ensureUI();
-    $("td-banner-text").innerHTML="<strong>"+String(data.name||"O visitante").replace(/[<>&"]/g,"")+" quer assumir o controle da sua tela.</strong><br>Ele poderá mover o mouse, clicar e digitar neste computador (requer o executável TelaDesk com o ajudante nativo). Você pode revogar a qualquer momento.";
-    $("td-control-banner").querySelector(".row").style.display="flex";
-    $("td-control-banner").style.display="block";
+    $("td-banner-text").innerHTML="<strong>"+esc(data.name||"O visitante")+" quer guiar você com o ponteiro.</strong><br>"+
+      "O ponteiro dele fica destacado na sua tela indicando onde clicar, e o clique dele aparece como um anel no ponto. "+
+      "<strong>Quem clica e digita é você</strong>, seguindo o ponteiro — o navegador não mexe no seu mouse nem no seu teclado. "+
+      "Você pode encerrar a guia a qualquer momento.";
+    $("td-guide-banner").style.display="block";
   }
-  else if(data.type==="td-control-granted"&&role==="viewer"){
-    controlState="controlling"; updateBar();
+  else if(type==="td-guide-granted"&&role==="viewer"){
+    guideState="guiding"; noticeText=""; updateBar();
     var s=stage(); if(s) s.focus();
   }
-  else if(data.type==="td-control-denied"&&role==="viewer"){
-    controlState="idle"; updateBar();
+  else if(type==="td-guide-denied"&&role==="viewer"){
+    guideState="idle"; notice("O dono da tela não permitiu a guia com ponteiro. Você continua vendo a tela e pode usar o chat.");
   }
-  else if(data.type==="td-control-ended"){
-    controlState="idle"; hideBanner(); updateBar();
+  else if(type==="td-guide-ended"){
+    var was=guideState; guideState="idle"; hideBanner();
+    if(was!=="idle") notice("Guia com ponteiro encerrada.");
+    updateBar();
+  }
+  else if(type==="td-guide-click"&&role==="host"){
+    if(guideState!=="hosting") return; /* sem aprovação, nenhum clique visual */
+    showPointer(data.x,data.y,data.name,"viewer",true);
+    showPulse(data.x,data.y);
+  }
+  else if(type==="td-guide-key"&&role==="host"){
+    if(guideState!=="hosting") return;
+    showKeyHint(data.name,data.key);
   }
   else if(data.type==="td-input"&&role==="host"){
-    if(controlState!=="hosting") return; // sem aprovação, nenhum evento é aceito
+    /* Página antiga: vira só indicação visual, nada é injetado no sistema. */
+    if(guideState!=="hosting") return;
     var ev=data.event||{};
-    showPointer(typeof ev.x==="number"?ev.x:0.5,typeof ev.y==="number"?ev.y:0.5,data.name||"Visitante","viewer");
-    forwardToHelper(ev);
+    if(typeof ev.x==="number"&&typeof ev.y==="number"){
+      showPointer(ev.x,ev.y,data.name||"Visitante","viewer",true);
+      if(ev.type==="down"||ev.type==="dblclick") showPulse(ev.x,ev.y);
+    }
   }
 }
 function registerConn(conn){
@@ -198,7 +224,7 @@ function registerConn(conn){
   conns.add(conn);
   conn.on("data",handleData);
   conn.on("open",updateBar);
-  conn.on("close",function(){ conns.delete(conn); if(!conns.size){controlState="idle";hideBanner();} updateBar(); });
+  conn.on("close",function(){ conns.delete(conn); if(!conns.size){guideState="idle";hideBanner();} updateBar(); });
   updateBar();
 }
 function patchPeer(){
@@ -207,8 +233,10 @@ function patchPeer(){
   var OrigPeer=window.Peer;
   function PatchedPeer(id,opts){
     var peer=(id&&typeof id==="object")?new OrigPeer(id):new OrigPeer(id,opts);
-    if(typeof id==="string"&&id.indexOf("teladesk-muse-v1-")===0){ role="host"; sessionCode=id.replace("teladesk-muse-v1-",""); }
-    else if(!role){ role="viewer"; }
+    /* Papel sempre atualizado a cada Peer criado (trocar de papel na mesma
+       página não pode manter o papel anterior). */
+    role=(typeof id==="string"&&id.indexOf("teladesk-muse-v1-")===0)?"host":"viewer";
+    guideState="idle"; hideBanner(); updateBar();
     var origConnect=peer.connect.bind(peer);
     peer.connect=function(){ var c=origConnect.apply(null,arguments); registerConn(c); return c; };
     peer.on("connection",registerConn);
@@ -284,7 +312,7 @@ function forgotUI(){
       }).catch(function(){ msg("Não foi possível conectar ao servidor. Tente novamente."); });
   });
 }
-window.__tdControl={broadcast:broadcast,showPointer:showPointer,handleData:handleData,
-  getState:function(){return{role:role,controlState:controlState,conns:conns.size,helperOk:helperOk}}};
+window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showPulse:showPulse,handleData:handleData,
+  getState:function(){return{role:role,guideState:guideState,conns:conns.size}}};
 })();
 </script>

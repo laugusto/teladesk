@@ -268,6 +268,9 @@
       .msg.them{ align-self:flex-start; background:var(--surface-2); border-bottom-left-radius:4px; }
       .msg.sys{ align-self:center; background:transparent; color:var(--muted); font-size:12.5px; text-align:center; padding:2px 8px; }
       .chat-empty{ color:var(--muted); font-size:13.5px; font-weight:600; text-align:center; padding:18px 8px; }
+      .chat-notice{ margin:2px 14px 10px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface-2); }
+      .chat-notice p{ margin:0; font-size:13.5px; font-weight:600; line-height:1.45; color:var(--ink); }
+      .chat-notice .btn{ margin-top:10px; width:100%; justify-content:center; text-align:center; }
       .chat-form{ display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
       .chat-form input{
         flex:1; min-width:0; padding:11px 13px; border-radius:11px; border:1.5px solid var(--line);
@@ -820,6 +823,10 @@
               Chat da sessão
               <span class="count" id="chatState">desconectado</span>
             </h3>
+            <div class="chat-notice" id="chatNotice" role="status" style="display:none">
+              <p id="chatNoticeText"></p>
+              <a class="btn btn-ghost" id="chatNoticeLink" href="https://laugusto.github.io/teladesk/" target="_blank" rel="noopener noreferrer" style="display:none">Abrir o TelaDesk no site oficial</a>
+            </div>
             <div class="chat-log" id="chatLog">
               <p class="chat-empty" id="chatEmpty">As mensagens trocadas aqui vão direto para a outra pessoa, sem passar por servidor.</p>
             </div>
@@ -927,6 +934,7 @@
         btnFullscreen: $("btnFullscreen"), btnEnd: $("btnEnd"),
         chatLog: $("chatLog"), chatEmpty: $("chatEmpty"), chatForm: $("chatForm"),
         chatInput: $("chatInput"), chatSend: $("chatSend"), chatState: $("chatState"),
+        chatNotice: $("chatNotice"), chatNoticeText: $("chatNoticeText"), chatNoticeLink: $("chatNoticeLink"),
         remoteAudio: $("remoteAudio"), toast: $("toast"), compatWarn: $("compatWarn")
       };
 
@@ -946,7 +954,9 @@
         statsInt: null,
         micOn: true,
         paused: false,
-        ended: false
+        ended: false,
+        chatDropped: false,  // viewer had a data channel and it closed
+        joinTimer: null      // viewer signaling timeout, from the click
       };
 
       /* ---------- helpers ---------- */
@@ -1015,6 +1025,35 @@
         els.chatInput.disabled = !on;
         els.chatSend.disabled = !on;
         els.chatState.textContent = on ? "conectado" : "desconectado";
+        updateChatNotice(on);
+      }
+      /* Why the chat is still disabled, said out loud instead of a bare
+         "desconectado": the chat is pure P2P, so it only unlocks when the
+         other person's data channel actually opens — and inside the Muse
+         space that direct connection is blocked. */
+      function updateChatNotice(chatOn){
+        if (chatOn || !state.role){
+          els.chatNotice.style.display = "none";
+          if (chatOn) els.chatInput.placeholder = "Escrever mensagem…";
+          return;
+        }
+        var embedded = isEmbedded();
+        els.chatNoticeText.textContent = embedded
+          ? "O chat está bloqueado aqui dentro: no espaço da Muse a conexão direta (P2P) entre as duas pessoas é bloqueada, então o chat só libera no site oficial do TelaDesk. As mensagens vão direto para a outra pessoa, sem passar por servidor — por isso não há chat sem a conexão direta."
+          : state.role === "host"
+            ? "O chat libera assim que a outra pessoa entrar com o código e conectar. Por enquanto você está sozinho na sessão — as mensagens vão direto para a outra pessoa, sem passar por servidor."
+            : state.chatDropped
+              ? "A conexão com o anfitrião caiu, então o chat foi desativado. As mensagens vão direto para a outra pessoa, sem passar por servidor — sem a conexão direta, não há como enviar."
+              : "Conectando ao anfitrião… O chat libera assim que a conexão direta com ele abrir. As mensagens vão direto para a outra pessoa, sem passar por servidor.";
+        els.chatNoticeLink.style.display = embedded ? "" : "none";
+        els.chatNotice.style.display = "";
+        els.chatInput.placeholder = embedded
+          ? "Chat bloqueado no espaço — abra o site oficial"
+          : state.role === "host"
+            ? "Aguardando alguém entrar com o código…"
+            : state.chatDropped
+              ? "Conexão com o anfitrião encerrada"
+              : "Conectando ao anfitrião…";
       }
 
       /* toggles on home */
@@ -1093,6 +1132,8 @@
 
       /* ---------- session view ---------- */
       function enterSessionView(role){
+        state.chatDropped = false;
+        setChatEnabled(false);
         els.home.classList.add("hide");
         els.session.classList.add("show");
         els.roleBadge.textContent = role === "host" ? "Você está compartilhando" : "Você está assistindo";
@@ -1125,6 +1166,7 @@
       function wireDataConn(conn){
         state.dataConns[conn.peer] = conn;
         conn.on("open", function(){
+          state.chatDropped = false;
           setChatEnabled(true);
           conn.send({ type: "hello", name: state.myName, role: state.role });
           if (state.role === "host") startCallToViewer(conn.peer);
@@ -1140,6 +1182,12 @@
         });
         conn.on("close", function(){
           delete state.dataConns[conn.peer];
+          var anyOpen = false;
+          for (var k in state.dataConns){ if (state.dataConns[k] && state.dataConns[k].open) anyOpen = true; }
+          if (!anyOpen){
+            if (state.role === "viewer") state.chatDropped = true;
+            setChatEnabled(false);
+          }
           if (state.role === "host"){
             state.viewers = Math.max(0, state.viewers - 1); updateViewerCount();
             if (state.viewers === 0){
@@ -1661,8 +1709,24 @@
         var peer = new window.Peer(PEER_PREFIX + state.code, { debug: 0 });
         state.peer = peer;
         var opened = false;
+        // Signaling timeout: if peer "open" never fires (e.g. the Muse
+        // space blocks the direct connection), fail clearly instead of
+        // leaving the button spinning forever. Per attempt, so the
+        // unavailable-id retry below keeps a fresh 15s window.
+        var openTimer = setTimeout(function(){
+          if (opened || state.ended || state.peer !== peer) return;
+          try { peer.destroy(); } catch(e){}
+          if (state.peer === peer) state.peer = null;
+          els.btnStartHost.disabled = false;
+          els.btnStartHost.innerHTML = hostBtnHTML;
+          showError(els.hostError, "Não foi possível alcançar o serviço de sinalização em 15 segundos, então a sessão não foi criada." + (isEmbedded()
+            ? " Dentro do espaço da Muse a conexão direta (P2P) é bloqueada — abra o TelaDesk no site oficial (" + OFFICIAL_URL + ") numa nova guia e compartilhe por lá."
+            : " Verifique sua internet e tente novamente."));
+          stopLocalTracks();
+        }, 15000);
         peer.on("open", function(){
           opened = true;
+          clearTimeout(openTimer);
           enterSessionView("host");
           applyMicState();
           els.mainVideo.srcObject = state.outStream;
@@ -1683,12 +1747,14 @@
         });
         peer.on("error", function(err){
           if (err && err.type === "unavailable-id" && attempt < 4 && !opened){
+            clearTimeout(openTimer);
             state.code = genCode();
             try { peer.destroy(); } catch(e){}
             openHostPeer(attempt + 1);
             return;
           }
           if (!opened){
+            clearTimeout(openTimer);
             els.btnStartHost.disabled = false;
             els.btnStartHost.innerHTML = hostBtnHTML;
             showError(els.hostError, peerErrorMessage(err));
@@ -1718,8 +1784,33 @@
         els.btnJoin.disabled = true;
         els.btnJoin.textContent = "Conectando…";
 
+        // Signaling timeout counted from the click on "Entrar" — not only
+        // after peer "open", which may never fire when the direct
+        // connection is blocked (Muse space). Without this the viewer
+        // stayed trapped on the session screen forever, chat disabled.
+        var joinConnected = false;
+        var joinTimedOut = false;
+        if (state.joinTimer) clearTimeout(state.joinTimer);
+        state.joinTimer = setTimeout(function(){
+          state.joinTimer = null;
+          if (!joinConnected && !state.ended){
+            joinTimedOut = true;
+            failJoin("Não foi possível conectar ao anfitrião em 15 segundos. Confira o código e se ele ainda está compartilhando." + (isEmbedded()
+              ? " Você está dentro do espaço da Muse, onde a conexão direta (P2P) é bloqueada — abra o TelaDesk no site oficial (" + OFFICIAL_URL + ") numa nova guia e entre por lá."
+              : ""));
+          }
+        }, 15000);
+        function joinMarkConnected(){
+          joinConnected = true;
+          if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
+        }
+
         var micPromise = wantMic ? getMic() : Promise.resolve(null);
         micPromise.then(function(mic){
+          if (joinTimedOut){
+            if (mic) mic.getTracks().forEach(function(t){ t.stop(); });
+            return;
+          }
           state.micStream = mic;
           state.micOn = !!mic;
           state.role = "viewer";
@@ -1728,28 +1819,21 @@
 
           var peer = new window.Peer({ debug: 0 });
           state.peer = peer;
-          var connected = false;
 
           peer.on("open", function(){
             var conn = peer.connect(PEER_PREFIX + code, { reliable: true });
             wireDataConn(conn);
-            // If the host never answers the data channel, fail with a clear message.
-            setTimeout(function(){
-              if (!connected && !state.ended && !(conn && conn.open)){
-                failJoin("Não foi possível alcançar essa sessão. Confira o código e se o anfitrião ainda está compartilhando.");
-              }
-            }, 12000);
-            conn.on("open", function(){ connected = true; });
+            conn.on("open", function(){ joinMarkConnected(); });
           });
           peer.on("call", function(call){
-            connected = true;
+            joinMarkConnected();
             // Answer with mic (talkback) or an empty stream.
             call.answer(state.micStream || new MediaStream());
             state.calls[call.peer] = call;
             wireCallEvents(call, false);
           });
           peer.on("error", function(err){
-            if (!connected) failJoin(peerErrorMessage(err));
+            if (!joinConnected) failJoin(peerErrorMessage(err));
             else toast(peerErrorMessage(err));
           });
 
@@ -1758,10 +1842,13 @@
           els.mainVideo.muted = false;
           setPlaceholder("Conectando à tela…", "Assim que o anfitrião aceitar a conexão, a tela dele aparece aqui.", true);
           setStatus("waiting", "Conectando à sessão " + prettyCode(code) + "…");
-          sysMsg("Você entrou na sessão " + prettyCode(code) + ".");
+          sysMsg("Conectando à sessão " + prettyCode(code) + "…");
         });
       });
       function failJoin(msg){
+        if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
+        state.chatDropped = false;
+        setChatEnabled(false);
         showError(els.joinError, msg);
         els.btnJoin.disabled = false;
         els.btnJoin.innerHTML = "Entrar na sessão";
@@ -1841,6 +1928,8 @@
           els.home.classList.remove("hide");
           els.liveBadge.classList.remove("show");
           els.mainVideo.style.display = "";
+          if (state.joinTimer){ clearTimeout(state.joinTimer); state.joinTimer = null; }
+          state.chatDropped = false;
           setChatEnabled(false);
           els.chatLog.innerHTML = "";
           var empty = document.createElement("p");

@@ -2204,6 +2204,10 @@
 #td-pointer-self .td-name{display:inline-block;margin-left:14px;margin-top:-4px;background:#7c3aed;color:#fff;font:700 11px/1.5 system-ui,sans-serif;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:top}
 #td-pointer-self.guiding .td-name{font-size:12.5px;padding:2px 10px}
 #stage.td-cursor-none, #stage.td-cursor-none video{cursor:none}
+#stage{overflow:hidden}
+#stage.td-touch{touch-action:none;overscroll-behavior:contain;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#td-vk-input{position:absolute;left:10px;bottom:58px;width:2px;height:2px;opacity:.01;border:0;padding:0;font-size:16px;z-index:31}
+#td-guide-bar button{min-height:44px}
 .td-pulse{position:absolute;z-index:29;width:18px;height:18px;margin:-9px 0 0 -9px;border:3px solid #7c3aed;border-radius:50%;pointer-events:none;animation:td-pulse .9s ease-out forwards}
 .td-pulse::after{content:"";position:absolute;inset:4px;background:#7c3aed;border-radius:50%}
 @keyframes td-pulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(3.2);opacity:0}}
@@ -2252,6 +2256,20 @@ var extOk=null, remoteExtOk=false, bannerMode="guide", extSession="", lastAckAt=
 var lastMoveSent=0, pendingMove=null, pendingMoveTimer=null;
 var lastPointerSent=0, pointerTimer=null, pendingPointer=null, pendingTimer=null, noticeText="", noticeUntil=0, keyHintTimer=null;
 var extGeom=null, extDiag=null, extVersion="", selfTimer=null, pressedLocal="", lastDownAt=0, lastDownX=-1, lastDownY=-1, lastDownButton="";
+/* Tablet/celular (origem touch): zoom local do vídeo, gesto em curso e
+   supressão dos eventos de mouse sintéticos que o Android gera após o toque. */
+var tdZoom={scale:1,x:0,y:0}, tdTouch=null, tdSuppressMouseUntil=0, tdLastTouchPointerAt=0;
+function tdIsTouchDevice(){ try{ return (window.matchMedia&&window.matchMedia("(pointer: coarse)").matches)||"ontouchstart" in window; }catch(e){ return false; } }
+function tdApplyZoom(){
+  var v=$("mainVideo"), st=stage(); if(!v||!st) return;
+  tdZoom.scale=Math.max(1,Math.min(4,tdZoom.scale));
+  var r=st.getBoundingClientRect();
+  var maxX=Math.max(0,(r.width*tdZoom.scale-r.width)/2), maxY=Math.max(0,(r.height*tdZoom.scale-r.height)/2);
+  tdZoom.x=Math.max(-maxX,Math.min(maxX,tdZoom.x)); tdZoom.y=Math.max(-maxY,Math.min(maxY,tdZoom.y));
+  v.style.transform=tdZoom.scale>1.01?("translate("+tdZoom.x+"px,"+tdZoom.y+"px) scale("+tdZoom.scale+")"):"";
+  var zr=$("td-zoom-reset"); if(zr){ zr.style.display=tdZoom.scale>1.01?"":"none"; zr.textContent="Zoom "+tdZoom.scale.toFixed(1).replace(".",",")+"× — voltar"; }
+}
+function tdResetZoom(){ tdZoom={scale:1,x:0,y:0}; tdApplyZoom(); }
 function modsOf(ev){ return (ev.altKey?1:0)|(ev.ctrlKey?2:0)|(ev.metaKey?4:0)|(ev.shiftKey?8:0); }
 function toNormClamped(ev){
   var vr=videoRect(); if(!vr||!vr.width) return null;
@@ -2312,8 +2330,8 @@ function esc(s){return String(s||"").replace(/[<>&"]/g,"")}
 function videoRect(){
   var s=stage(),v=$("mainVideo"); if(!s||!v) return null;
   var r=s.getBoundingClientRect(), vw=v.videoWidth||16, vh=v.videoHeight||9;
-  var scale=Math.min(r.width/vw,r.height/vh), w=vw*scale, h=vh*scale;
-  return {left:r.left+(r.width-w)/2, top:r.top+(r.height-h)/2, width:w, height:h, stage:r};
+  var scale=Math.min(r.width/vw,r.height/vh), w=vw*scale*tdZoom.scale, h=vh*scale*tdZoom.scale;
+  return {left:r.left+(r.width-w)/2+tdZoom.x, top:r.top+(r.height-h)/2+tdZoom.y, width:w, height:h, stage:r};
 }
 function toNorm(ev){
   var vr=videoRect(); if(!vr||!vr.width) return null;
@@ -2554,8 +2572,15 @@ function ensureUI(){
     '<button type="button" id="td-request" title="Seu ponteiro fica destacado na tela do dono para indicar onde clicar. Quem clica e digita é o dono da tela — o navegador não mexe no mouse/teclado dele.">Solicitar guiar com ponteiro</button>'+
     '<button type="button" id="td-release" class="danger" style="display:none">Encerrar guia</button>'+
     '<button type="button" id="td-revoke" class="danger" style="display:none">Encerrar guia</button>'+
+    '<button type="button" id="td-keyboard" style="display:none" title="Abre o teclado do tablet/celular para digitar na aba controlada">⌨ Teclado</button>'+
+    '<button type="button" id="td-zoom-reset" style="display:none">Zoom — voltar</button>'+
     '<a id="td-ext-install" href="https://microsoftedge.microsoft.com/addons/detail/jjicleaddolboamldjnhinmobogaffea" target="_blank" rel="noopener noreferrer" title="Opcional: com a extensão TelaDesk instalada neste navegador, quem você aprovar controla só dentro da aba escolhida. Sem ela, o TelaDesk é 100% web com guiar com ponteiro. Instale com um clique pela loja do Microsoft Edge. Alternativa manual: baixar o .zip, descompactar, abrir edge://extensions (Chrome: chrome://extensions), ligar o Modo do desenvolvedor, Carregar sem compactação e selecionar a pasta teladesk-extensao.">Controle real na aba (opcional): instalar extensão</a>';
   s.appendChild(bar);
+  var vk=document.createElement("input"); vk.id="td-vk-input"; vk.type="text";
+  vk.setAttribute("autocomplete","off"); vk.setAttribute("autocapitalize","off");
+  vk.setAttribute("autocorrect","off"); vk.setAttribute("spellcheck","false");
+  vk.setAttribute("aria-label","Digite para a aba controlada");
+  s.appendChild(vk);
   var instLink=$("td-ext-install");
   if(instLink){ var instTarget=extInstallTarget(); instLink.href=instTarget.href;
     if(instTarget.store){ instLink.removeAttribute("download"); instLink.target="_blank"; instLink.rel="noopener noreferrer"; } }
@@ -2613,7 +2638,7 @@ function ensureUI(){
     hideBanner(); broadcast({type:"td-guide-denied",name:myName});
   });
   s.setAttribute("tabindex","0");
-  s.addEventListener("mousemove",function(ev){
+  s.addEventListener("mousemove",function(ev){ if(Date.now()<tdSuppressMouseUntil) return;
     var n=toNorm(ev); if(!n){ hideSelfPointer(); return; }
     if(role==="viewer") showSelfPointer(n.x,n.y);
     if(role==="viewer"&&guideState==="controlling-ext") sendControlInput({type:"move",x:n.x,y:n.y});
@@ -2628,7 +2653,7 @@ function ensureUI(){
       },34);
     }
   });
-  s.addEventListener("mousedown",function(ev){
+  s.addEventListener("mousedown",function(ev){ if(Date.now()<tdSuppressMouseUntil) return;
     if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
     flushPending(); showSelfPointer(n.x,n.y); showPulse(n.x,n.y);
@@ -2650,7 +2675,7 @@ function ensureUI(){
     pressedLocal="";
     sendControlInput({type:"up",x:n.x,y:n.y,button:btn,double:dbl,modifiers:modsOf(ev)});
   }
-  s.addEventListener("mouseup",function(ev){ if(pressedLocal) ev.preventDefault(); sendUp(ev); });
+  s.addEventListener("mouseup",function(ev){ if(Date.now()<tdSuppressMouseUntil) return; if(pressedLocal) ev.preventDefault(); sendUp(ev); });
   window.addEventListener("mouseup",function(ev){ sendUp(ev); });
   s.addEventListener("mouseleave",function(){ hideSelfPointer(); });
   window.addEventListener("blur",function(){
@@ -2667,7 +2692,7 @@ function ensureUI(){
     var unit=ev.deltaMode===1?33:(ev.deltaMode===2?800:1);
     sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:ev.deltaX*unit,deltaY:ev.deltaY*unit,modifiers:modsOf(ev)});
   },{passive:false});
-  s.addEventListener("dblclick",function(ev){
+  s.addEventListener("dblclick",function(ev){ if(Date.now()<tdSuppressMouseUntil) return;
     if(role!=="viewer"||(guideState!=="guiding"&&guideState!=="controlling-ext")) return;
     var n=toNorm(ev); if(!n) return; ev.preventDefault();
     showPulse(n.x,n.y);
@@ -2675,6 +2700,170 @@ function ensureUI(){
        dblclick aqui viraria um terceiro clique na aba. */
     if(guideState!=="controlling-ext") broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:"left",double:true});
   });
+
+  /* ----- Origem touch (tablet/celular Android) -----
+     O site só ouvia mouse: no Android o toque virava mouse sintético
+     atrasado, deslizar rolava a página da origem em vez da remota, não
+     havia rolagem nem teclado virtual. Gestos sobre o vídeo:
+       toque = clique (dois toques = clique duplo)
+       deslizar 1 dedo = rolar a página remota (com inércia)
+       toque longo parado = botão direito
+       toque longo + arrastar = arrastar/selecionar no destino
+       pinça 2 dedos = zoom local do vídeo, sem clique no destino
+     O down só é enviado quando o gesto se decide, então rolar/pinçar
+     nunca injeta clique errado. Mouse/trackpad seguem nos handlers
+     de mouse; os eventos sintéticos pós-toque são suprimidos. */
+  function tdTouchActive(){ return role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"); }
+  function tdSendPointer(n){
+    var now=Date.now(); if(now-tdLastTouchPointerAt<33) return; tdLastTouchPointerAt=now;
+    broadcast({type:"td-pointer",x:n.x,y:n.y,name:myName,role:role,guiding:isGuiding()});
+  }
+  function tdTapClick(n,button){
+    flushPending(); showSelfPointer(n.x,n.y); showPulse(n.x,n.y);
+    var nowD=Date.now();
+    var isDouble=(nowD-lastDownAt<500&&button===lastDownButton&&Math.abs(n.x-lastDownX)<0.03&&Math.abs(n.y-lastDownY)<0.03);
+    lastDownAt=nowD; lastDownX=n.x; lastDownY=n.y; lastDownButton=button;
+    if(guideState==="controlling-ext"){
+      sendControlInput({type:"down",x:n.x,y:n.y,button:button,double:isDouble});
+      sendControlInput({type:"up",x:n.x,y:n.y,button:button,double:isDouble});
+    }else broadcast({type:"td-guide-click",x:n.x,y:n.y,name:myName,button:button,double:isDouble});
+  }
+  function tdTouchEndGesture(g,cancelled){
+    if(g.longTimer){ clearTimeout(g.longTimer); g.longTimer=null; }
+    if(g.mode==="drag"&&pressedLocal){
+      var btn=pressedLocal; pressedLocal="";
+      sendControlInput({type:"up",x:g.lastN.x,y:g.lastN.y,button:btn});
+    }
+    if(!cancelled&&g.mode==="scroll"&&guideState==="controlling-ext"){
+      /* Inércia: continua rolando e desacelerando após soltar o dedo. */
+      var vx=g.velX, vy=g.velY, n=g.lastN, steps=0;
+      var fling=function(){
+        if(guideState!=="controlling-ext"||steps++>18||(Math.abs(vx)<8&&Math.abs(vy)<8)) return;
+        sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:vx,deltaY:vy});
+        vx*=0.82; vy*=0.82; setTimeout(fling,16);
+      };
+      if(Math.abs(vx)>40||Math.abs(vy)>40) fling();
+    }
+  }
+  s.addEventListener("pointerdown",function(ev){
+    if(ev.pointerType!=="touch"||!tdTouchActive()) return;
+    if(ev.target&&ev.target.closest&&ev.target.closest("#td-guide-bar,#td-guide-banner")) return;
+    ev.preventDefault(); tdSuppressMouseUntil=Date.now()+900;
+    try{ s.setPointerCapture(ev.pointerId); }catch(e){}
+    var n=toNormClamped(ev); if(!n) return;
+    showSelfPointer(n.x,n.y); tdSendPointer(n);
+    if(!tdTouch){
+      tdTouch={pointers:new Map(),mode:"pending",startX:ev.clientX,startY:ev.clientY,
+        lastX:ev.clientX,lastY:ev.clientY,lastT:Date.now(),startT:Date.now(),
+        startN:n,lastN:n,velX:0,velY:0,longTimer:null,pinch:null};
+      tdTouch.pointers.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+      var g=tdTouch;
+      g.longTimer=setTimeout(function(){
+        if(tdTouch!==g||g.mode!=="pending") return;
+        g.mode="long";
+        try{ if(navigator.vibrate) navigator.vibrate(25); }catch(e){}
+        showPulse(g.startN.x,g.startN.y);
+      },550);
+      return;
+    }
+    /* Segundo dedo: vira pinça — cancela clique/rolagem em curso. */
+    tdTouch.pointers.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+    if(tdTouch.pointers.size===2){
+      tdTouchEndGesture(tdTouch,true);
+      var pts=Array.from(tdTouch.pointers.values());
+      tdTouch.mode="pinch";
+      tdTouch.pinch={dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),
+        cx:(pts[0].x+pts[1].x)/2,cy:(pts[0].y+pts[1].y)/2,
+        scale:tdZoom.scale,x:tdZoom.x,y:tdZoom.y};
+    }
+  },{passive:false});
+  s.addEventListener("pointermove",function(ev){
+    if(ev.pointerType!=="touch"||!tdTouch||!tdTouch.pointers.has(ev.pointerId)) return;
+    ev.preventDefault(); tdSuppressMouseUntil=Date.now()+900;
+    var g=tdTouch;
+    g.pointers.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+    if(g.mode==="pinch"&&g.pointers.size>=2){
+      var pts=Array.from(g.pointers.values());
+      var dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      var cx=(pts[0].x+pts[1].x)/2, cy=(pts[0].y+pts[1].y)/2;
+      if(g.pinch.dist>0) tdZoom.scale=g.pinch.scale*(dist/g.pinch.dist);
+      tdZoom.x=g.pinch.x+(cx-g.pinch.cx); tdZoom.y=g.pinch.y+(cy-g.pinch.cy);
+      tdApplyZoom(); return;
+    }
+    if(g.pointers.size!==1) return;
+    var n=toNormClamped(ev); if(!n) return;
+    g.lastN=n; showSelfPointer(n.x,n.y); tdSendPointer(n);
+    var dx=ev.clientX-g.lastX, dy=ev.clientY-g.lastY;
+    var totalX=ev.clientX-g.startX, totalY=ev.clientY-g.startY;
+    var now=Date.now(), dt=Math.max(1,now-g.lastT);
+    if(g.mode==="pending"&&Math.hypot(totalX,totalY)>14){
+      if(g.longTimer){ clearTimeout(g.longTimer); g.longTimer=null; }
+      g.mode=(guideState==="controlling-ext")?"scroll":"guide";
+    }
+    if(g.mode==="long"&&Math.hypot(totalX,totalY)>10&&guideState==="controlling-ext"){
+      g.mode="drag"; pressedLocal="left";
+      lastDownAt=Date.now(); lastDownX=g.startN.x; lastDownY=g.startN.y; lastDownButton="left";
+      flushPending();
+      sendControlInput({type:"down",x:g.startN.x,y:g.startN.y,button:"left"});
+    }
+    if(g.mode==="scroll"){
+      /* Dedo sobe = página desce (deltaY positivo), como no toque nativo.
+         Fator 2: o dedo percorre a tela do tablet, a página remota é maior. */
+      var wx=-dx*2, wy=-dy*2;
+      g.velX=wx*(16/dt); g.velY=wy*(16/dt);
+      if(wx||wy) sendControlInput({type:"wheel",x:n.x,y:n.y,deltaX:wx,deltaY:wy});
+    }else if(g.mode==="drag"){
+      sendControlInput({type:"move",x:n.x,y:n.y});
+    }
+    g.lastX=ev.clientX; g.lastY=ev.clientY; g.lastT=now;
+  },{passive:false});
+  function tdPointerFinish(ev,cancelled){
+    if(ev.pointerType!=="touch"||!tdTouch||!tdTouch.pointers.has(ev.pointerId)) return;
+    ev.preventDefault(); tdSuppressMouseUntil=Date.now()+900;
+    var g=tdTouch;
+    g.pointers.delete(ev.pointerId);
+    if(g.mode==="pinch"){
+      if(g.pointers.size===0) tdTouch=null;
+      return; /* soltar um dedo da pinça nunca vira clique */
+    }
+    if(g.pointers.size>0) return;
+    var n=toNormClamped(ev)||g.lastN;
+    var dur=Date.now()-g.startT;
+    if(!cancelled&&g.mode==="pending"&&dur<600) tdTapClick(g.startN,"left");
+    else if(!cancelled&&g.mode==="long") tdTapClick(g.startN,"right");
+    else tdTouchEndGesture(g,cancelled);
+    tdTouch=null;
+  }
+  s.addEventListener("pointerup",function(ev){ tdPointerFinish(ev,false); },{passive:false});
+  s.addEventListener("pointercancel",function(ev){ tdPointerFinish(ev,true); },{passive:false});
+  /* Teclado virtual do tablet: botão foca um input real (div focada não
+     abre o teclado no Android). Texto digitado vai como text; apagar e
+     Enter como key. O keydown do documento ignora INPUT, sem duplicar. */
+  var kbBtn=$("td-keyboard"), vkInput=$("td-vk-input");
+  if(kbBtn&&vkInput){
+    kbBtn.addEventListener("click",function(){ try{ vkInput.focus(); }catch(e){} });
+    vkInput.addEventListener("keydown",function(ev){
+      if(guideState!=="controlling-ext") return;
+      if(ev.key==="Backspace"&&!vkInput.value){ ev.preventDefault(); sendControlInput({type:"key",key:"Backspace"}); }
+      else if(ev.key==="Enter"){ ev.preventDefault(); sendControlInput({type:"key",key:"Enter"}); }
+    });
+    vkInput.addEventListener("input",function(ev){
+      if(guideState!=="controlling-ext"||ev.isComposing) return;
+      if(ev.inputType==="deleteContentBackward"&&!vkInput.value){
+        sendControlInput({type:"key",key:"Backspace"}); return;
+      }
+      if(vkInput.value){ sendControlInput({type:"text",text:vkInput.value}); vkInput.value=""; }
+    });
+    vkInput.addEventListener("compositionend",function(ev){
+      if(guideState!=="controlling-ext") return;
+      if(ev.data) sendControlInput({type:"text",text:ev.data});
+      vkInput.value="";
+    });
+  }
+  var zoomBtn=$("td-zoom-reset");
+  if(zoomBtn) zoomBtn.addEventListener("click",function(){ tdResetZoom(); });
+  window.__tdTouch={getZoom:function(){return tdZoom},resetZoom:tdResetZoom,
+    getGesture:function(){return tdTouch?tdTouch.mode:null}};
   s.addEventListener("contextmenu",function(ev){
     if(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext")) ev.preventDefault();
   });
@@ -2753,7 +2942,10 @@ function notice(text){ noticeText=text; noticeUntil=Date.now()+7000; updateBar()
 function updateBar(){
   ensureUI(); var bar=$("td-guide-bar"); if(!bar) return;
   bar.style.display=conns.size>0?"flex":"none";
-  var stg=stage(); if(stg) stg.classList.toggle("td-cursor-none", role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"));
+  var stg=stage(); if(stg){ stg.classList.toggle("td-cursor-none", role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"));
+    stg.classList.toggle("td-touch", role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext")); }
+  var kb=$("td-keyboard"); if(kb) kb.style.display=(role==="viewer"&&guideState==="controlling-ext"&&tdIsTouchDevice())?"":"none";
+  tdApplyZoom();
   $("td-request").style.display=(role==="viewer"&&guideState==="idle")?"":"none";
   $("td-request").textContent=remoteExtOk?"Solicitar controle no navegador":"Solicitar guiar com ponteiro";
   $("td-release").style.display=(role==="viewer"&&(guideState==="guiding"||guideState==="controlling-ext"))?"":"none";
@@ -2766,7 +2958,7 @@ function updateBar(){
   if(guideState==="requested") text="Aguardando o dono da tela permitir a guia com ponteiro…";
   else if(guideState==="guiding") text="● VOCÊ ESTÁ GUIANDO COM O PONTEIRO — clique no vídeo para marcar onde clicar; quem clica e digita de verdade é o dono da tela.";
   else if(guideState==="hosting") text="● GUIA COM PONTEIRO ATIVA — siga o ponteiro destacado; quem clica e digita é você. O navegador não mexe no seu mouse/teclado.";
-  else if(guideState==="controlling-ext") text="● VOCÊ ESTÁ CONTROLANDO A ABA DO NAVEGADOR do dono da tela (só dentro da aba — não o sistema nem outros programas).";
+  else if(guideState==="controlling-ext") text="● VOCÊ ESTÁ CONTROLANDO A ABA DO NAVEGADOR do dono da tela (só dentro da aba — não o sistema nem outros programas)."+(tdIsTouchDevice()?" Toque=clique · deslizar=rolar · toque longo=botão direito · toque longo e arrastar=arrastar · pinça=zoom.":"");
   else if(guideState==="hosting-ext") text="● CONTROLE NO NAVEGADOR ATIVO — a outra pessoa controla só a aba escolhida deste navegador. Revogue a qualquer momento.";
   else if(noticeText&&Date.now()<noticeUntil) text=noticeText;
   if((guideState==="controlling-ext"||guideState==="hosting-ext")&&extGeom)
@@ -2994,7 +3186,7 @@ function forgotUI(){
   });
 }
 window.__tdGuide={broadcast:broadcast,showPointer:showPointer,showSelfPointer:showSelfPointer,showPulse:showPulse,handleData:handleData,pingExtension:pingExtension,toViewportNorm:toViewportNorm,cleanupGuide:cleanupGuide,setExtGeom:function(g){extGeom=g},
-  getState:function(){return{role:role,guideState:guideState,conns:conns.size,extOk:extOk,remoteExtOk:remoteExtOk}}};
+  getState:function(){return{role:role,guideState:guideState,conns:conns.size,extOk:extOk,remoteExtOk:remoteExtOk}},registerConn:registerConn,_testSetRole:function(r){role=r;updateBar();}};
 })();
 </script>
 

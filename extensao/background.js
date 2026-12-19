@@ -14,7 +14,7 @@
  * depuração na aba, e o ícone da extensão fica com selo ON. */
 
 var ALLOWED_ORIGIN = "https://laugusto.github.io";
-var state = { controlling: false, tabId: null, hostTabId: null, session: "", viewport: null, viewportAt: 0, pressed: "", capture: null, geom: null, geomAt: 0, lastKeepaliveAt: 0 };
+var state = { controlling: false, attached: false, stopping: false, tabId: null, hostTabId: null, session: "", viewport: null, viewportAt: 0, pressed: "", capture: null, geom: null, geomAt: 0, lastKeepaliveAt: 0, reattachTimer: null, reattachAttempts: 0, ensurePromise: null };
 
 /* ---------- mapeamento puro (testável sem Chrome) ---------- */
 function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
@@ -217,7 +217,7 @@ if (typeof module !== "undefined" && module.exports) {
 /* ---------- cola com o Chrome (só roda na extensão) ---------- */
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
   function saveState() {
-    try { chrome.storage.session.set({ tdState: { controlling: state.controlling, tabId: state.tabId, hostTabId: state.hostTabId, session: state.session } }); } catch (e) {}
+    try { chrome.storage.session.set({ tdState: { controlling: state.controlling, tabId: state.tabId, hostTabId: state.hostTabId, session: state.session, capture: state.capture, lastKeepaliveAt: state.lastKeepaliveAt } }); } catch (e) {}
   }
   function restoreState() {
     return chrome.storage.session.get("tdState").then(function (d) {
@@ -225,10 +225,11 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
         state.controlling = true; state.tabId = d.tdState.tabId;
         state.hostTabId = d.tdState.hostTabId != null ? d.tdState.hostTabId : null;
         state.session = d.tdState.session || "";
+        state.capture = d.tdState.capture || null; state.stopping = false;
         /* Service worker reiniciou no meio do controle: selo volta e o
            watchdog ganha uma janela curta para o keepalive do site. Sem
            keepalive, desanexa sozinho — nada de depuração zumbi. */
-        state.lastKeepaliveAt = Date.now(); setBadge(); armWatchdog();
+        state.lastKeepaliveAt = Date.now(); setBadge(); armWatchdog(); ensureAttached("sw-restart");
       }
     }).catch(function () {});
   }
@@ -247,21 +248,38 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
     if (!state.controlling) { watchdogTimer = null; return; }
     watchdogTimer = setTimeout(function () {
       watchdogTimer = null;
-      /* Sem keepalive do site do anfitrião há 15s: sessão acabou, aba
-         fechou ou travou. Desanexa para a faixa de depuração e o selo
-         ON apagarem mesmo sem td-ext-stop. */
-      if (state.controlling && Date.now() - state.lastKeepaliveAt >= 14000) detach();
-      else armWatchdog();
+      if (!state.controlling) return;
+      var stale = Date.now() - state.lastKeepaliveAt;
+      if (stale < 45000) { armWatchdog(); return; }
+      /* A aba do anfitrião fica OCULTA durante o controle (a extensão
+         ativa a aba controlada) e o navegador estrangula o setInterval
+         do keepalive dela para até 1x/min. Watchdog curto (15s, 1.0.4)
+         desanexava no meio da navegação e exigia pedir controle de
+         novo. Agora: keepalive velho só encerra se a aba do anfitrião
+         sumiu, saiu do TelaDesk, ou silêncio passa de 3 min. Encerrar/
+         revogar continua imediato via td-ext-stop e fechar aba. */
+      var hostCheck = state.hostTabId != null
+        ? chrome.tabs.get(state.hostTabId).catch(function () { return null; })
+        : Promise.resolve(null);
+      hostCheck.then(function (hostTab) {
+        if (!state.controlling) return;
+        var hostAlive = !!hostTab && (hostTab.url || "").indexOf(ALLOWED_ORIGIN + "/teladesk") === 0;
+        if (hostAlive && stale < 180000) { ensureAttached("watchdog"); armWatchdog(); return; }
+        detach();
+      });
     }, 15000);
   }
   function clearState() {
-    state.controlling = false; state.tabId = null; state.hostTabId = null; state.session = "";
+    state.controlling = false; state.attached = false; state.tabId = null; state.hostTabId = null; state.session = "";
+    state.reattachAttempts = 0;
+    if (state.reattachTimer) { clearTimeout(state.reattachTimer); state.reattachTimer = null; }
     state.viewport = null; state.pressed = ""; state.capture = null; state.geom = null;
     state.lastKeepaliveAt = 0;
     if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
     setBadge(); saveState();
   }
   function detach() {
+    state.stopping = true;
     var tabId = state.tabId;
     /* Fila de injeção morre junto: nenhum evento depois do encerramento. */
     try {
@@ -281,6 +299,44 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
           .then(function () { return { ok: true }; })
           .catch(function () { return { ok: true, jaDesanexado: true }; });
       });
+  }
+  /* Garante debugger anexado na MESMA aba aprovada. Navegação (link,
+     recarregar, redirect, cross-origin) pode gerar onDetach no
+     Edge/Chrome; isso NÃO é revogação. Reanexa sem pedir aprovação de
+     novo enquanto a sessão aprovada estiver válida. Só desiste se a
+     aba sumiu ou o usuário cancelou na faixa (canceled_by_user). */
+  function ensureAttached(reason) {
+    if (!state.controlling || state.stopping || state.tabId == null) return Promise.resolve(false);
+    if (state.ensurePromise) return state.ensurePromise;
+    var tabId = state.tabId;
+    state.ensurePromise = chrome.debugger.getTargets().then(function (targets) {
+      var t = (targets || []).filter(function (x) { return x.tabId === tabId; })[0];
+      if (t && t.attached) { state.attached = true; return true; }
+      return chrome.debugger.attach({ tabId: tabId }, "1.3").then(function () {
+        state.attached = true; state.reattachAttempts = 0; state.pressed = "";
+        setBadge(); saveState();
+        return chrome.debugger.sendCommand({ tabId: tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
+          .catch(function () {}).then(refreshViewport).then(refreshGeom).then(function () { return true; });
+      });
+    }).catch(function () {
+      state.attached = false;
+      /* Aba ainda existe? Agenda nova tentativa (navegação lenta). */
+      return chrome.tabs.get(tabId).then(function () {
+        scheduleReattach();
+        return false;
+      }).catch(function () { clearState(); return false; });
+    }).then(function (ok) { state.ensurePromise = null; return ok; });
+    return state.ensurePromise;
+  }
+  function scheduleReattach() {
+    if (!state.controlling || state.stopping || state.reattachTimer) return;
+    if (state.reattachAttempts >= 20) return;
+    state.reattachAttempts++;
+    var delay = Math.min(5000, 300 * state.reattachAttempts);
+    state.reattachTimer = setTimeout(function () {
+      state.reattachTimer = null;
+      ensureAttached("reattach");
+    }, delay);
   }
   function refreshViewport() {
     if (state.tabId == null) return Promise.resolve();
@@ -325,7 +381,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
     });
   }
   function start(session, capture, hostTabId) {
-    return detach().then(pickTab).then(function (tab) {
+    return detach().then(function () { state.stopping = false; }).then(pickTab).then(function (tab) {
       if (!tab) throw new Error("nenhuma_aba_web");
       /* Ativa a aba controlada e traz a janela para frente: aba em
          segundo plano ignora parte dos eventos (foco, rolagem, texto). */
@@ -338,7 +394,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       return activate.then(function () {
         return chrome.debugger.attach({ tabId: tab.id }, "1.3");
       }).then(function () {
-        state.controlling = true; state.tabId = tab.id; state.hostTabId = hostTabId != null ? hostTabId : null; state.session = session || ""; state.lastKeepaliveAt = Date.now(); armWatchdog();
+        state.controlling = true; state.attached = true; state.stopping = false; state.reattachAttempts = 0; state.tabId = tab.id; state.hostTabId = hostTabId != null ? hostTabId : null; state.session = session || ""; state.lastKeepaliveAt = Date.now(); armWatchdog();
         state.capture = capture || null; state.pressed = ""; setBadge(); saveState();
         return chrome.debugger.sendCommand({ tabId: tab.id }, "Emulation.setFocusEmulationEnabled", { enabled: true })
           .catch(function () {})
@@ -416,7 +472,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       (ev.type === "move" && Date.now() - state.viewportAt > 2000);
     var needGeom = !ev.mapped && state.capture && typeof ev.sx === "number" &&
       (!state.geom || (ev.type !== "move" && Date.now() - state.geomAt > 1000));
-    var prep = Promise.resolve();
+    var prep = ensureAttached("input").then(function () {});
     if (needVp) prep = prep.then(refreshViewport);
     if (needGeom) prep = prep.then(refreshGeom);
     return prep.then(function () {
@@ -432,7 +488,22 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
         if (ev.type === "up") state.pressed = "";
         return { ok: true };
       });
-    }).catch(function (e) { return { ok: false, error: String(e && e.message || e) }; });
+    }).catch(function (e) {
+      /* Detach no meio da navegação: reanexa na mesma aba aprovada e
+         tenta o evento uma vez, sem derrubar o controle aprovado. */
+      if (!state.controlling || state.stopping) return { ok: false, error: String(e && e.message || e) };
+      state.attached = false;
+      return ensureAttached("input-retry").then(function (ok) {
+        if (!ok) return { ok: false, error: "reconectando" };
+        var mapped2 = captureToViewport(ev, state.geom);
+        var cmds2 = mapEvent(mapped2, state.viewport, state.pressed);
+        var seq2 = Promise.resolve();
+        cmds2.forEach(function (c) {
+          seq2 = seq2.then(function () { return chrome.debugger.sendCommand({ tabId: state.tabId }, c.method, c.params); });
+        });
+        return seq2.then(function () { return { ok: true, reattached: true }; });
+      }).catch(function (e2) { return { ok: false, error: String(e2 && e2.message || e2) }; });
+    });
   }
   function senderOk(sender) {
     return !!sender && typeof sender.url === "string" && sender.url.indexOf(ALLOWED_ORIGIN + "/") === 0;
@@ -441,7 +512,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
     if (!senderOk(sender) || !msg || typeof msg.type !== "string") return false;
     restoreState().then(function () {
       if (msg.type === "td-ext-ping") {
-        sendResponse({ ok: true, app: "teladesk-extensao", version: chrome.runtime.getManifest().version, controlling: state.controlling });
+        sendResponse({ ok: true, app: "teladesk-extensao", version: chrome.runtime.getManifest().version, controlling: state.controlling, attached: state.attached });
       } else if (msg.type === "td-ext-start") {
         start(String(msg.session || ""), msg.capture || null, sender && sender.tab ? sender.tab.id : null).then(sendResponse)
           .catch(function (e) { sendResponse({ ok: false, error: String(e && e.message || e) }); });
@@ -453,8 +524,12 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       } else if (msg.type === "td-ext-keepalive") {
         if (state.controlling && String(msg.session || "") === state.session) {
           state.lastKeepaliveAt = Date.now(); armWatchdog();
+          ensureAttached("keepalive").then(function (ok) {
+            sendResponse({ ok: true, controlling: state.controlling, attached: ok });
+          });
+          return;
         }
-        sendResponse({ ok: true, controlling: state.controlling });
+        sendResponse({ ok: true, controlling: state.controlling, attached: state.attached });
       } else if (msg.type === "td-ext-stop") {
         detach().then(function () { sendResponse({ ok: true }); });
       } else {
@@ -478,8 +553,34 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
     });
     return true;
   });
-  chrome.debugger.onDetach.addListener(function (source) {
-    if (source && source.tabId === state.tabId) clearState();
+  chrome.debugger.onDetach.addListener(function (source, reason) {
+    if (!source || source.tabId !== state.tabId) return;
+    state.attached = false; state.pressed = "";
+    /* Encerramento nosso, usuário clicou Cancelar na faixa, aba fechou
+       ou DevTools assumiu: respeita e limpa de verdade. */
+    if (state.stopping || reason === "canceled_by_user" || reason === "target_closed" || reason === "replaced_with_devtools") {
+      clearState(); return;
+    }
+    /* Detach de navegação com aprovação válida: mantém sessão/selo e
+       reanexa na mesma aba aprovada, sem pedir controle de novo. */
+    if (state.controlling) { setBadge(); saveState(); scheduleReattach(); }
+  });
+  chrome.tabs.onUpdated.addListener(function (tabId, changeInfo) {
+    if (!state.controlling || state.stopping) return;
+    if (tabId === state.tabId && (changeInfo.status === "complete" || changeInfo.url)) {
+      /* Navegou/recarregou na mesma aba aprovada: confirma attach e
+         atualiza viewport/geometria da página nova. */
+      ensureAttached("navigation").then(function () { return refreshViewport(); }).then(refreshGeom);
+    }
+    if (state.hostTabId != null && tabId === state.hostTabId && changeInfo.url &&
+        changeInfo.url.indexOf(ALLOWED_ORIGIN + "/teladesk") !== 0) {
+      detach();
+    }
+  });
+  chrome.tabs.onActivated.addListener(function (info) {
+    if (state.controlling && !state.stopping && info && info.tabId === state.tabId) {
+      ensureAttached("tab-activated");
+    }
   });
   chrome.tabs.onRemoved.addListener(function (tabId) {
     /* Fechou a aba controlada OU a aba do TelaDesk do anfitrião:

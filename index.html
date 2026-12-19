@@ -2027,9 +2027,17 @@
 (function(){
 "use strict";
 var API="https://nhk2y14dwzfumctknjg1pszp.82.25.77.74.sslip.io";
-var EXT_ID="pbgpgcgiahofpmopdcjnnkcchnengiak";
+// IDs da extensão TelaDesk reconhecidos na detecção:
+// - manual (.zip carregado sem compactação, chave fixa do pacote manual)
+// - loja do Edge (Edge Add-ons, CRX ID da submissão em análise; a
+//   Microsoft informou retorno em até 7 dias úteis, sem URL pública ainda)
+// Reconhecer os dois desde já faz o botão virar "Solicitar controle no
+// navegador" assim que o cliente instalar pela loja, sem ajuste posterior.
+var EXT_IDS=["pbgpgcgiahofpmopdcjnnkcchnengiak","jjicleaddolboamldjnhinmobogaffea"];
+var EXT_ID=EXT_IDS[0], extIdAtivo=null;
 // Loja do Edge (Edge Add-ons): preencher com a URL oficial quando a
-// extensão for aprovada. Vazio = instalação manual pelo .zip abaixo.
+// extensão for aprovada e publicada. Vazio = instalação manual pelo
+// .zip abaixo, sem link falso de loja.
 // Com a URL preenchida, o botão "Instalar extensão" aponta para a loja.
 var EDGE_ADDONS_URL = "";
 var conns=new Set(), role=null, myName="Participante", guideState="idle";
@@ -2054,16 +2062,31 @@ function toNorm(ev){
 }
 function isGuiding(){ return guideState==="guiding"||guideState==="hosting"||guideState==="controlling-ext"||guideState==="hosting-ext"; }
 /* --- extensão opcional (controle só dentro da aba) --- */
-function extSend(msg){
+function extSendTo(id,msg){
   return new Promise(function(resolve){
     try{
       if(typeof chrome==="undefined"||!chrome.runtime||!chrome.runtime.sendMessage){ resolve(null); return; }
-      chrome.runtime.sendMessage(EXT_ID,msg,function(resp){
+      chrome.runtime.sendMessage(id,msg,function(resp){
         if(chrome.runtime.lastError||!resp){ resolve(null); return; }
         resolve(resp);
       });
     }catch(e){ resolve(null); }
   });
+}
+function extSend(msg){
+  // Tenta o ID que já respondeu antes; senão, cada ID conhecido em
+  // sequência (manual e loja do Edge). Só passa ao próximo se o
+  // anterior não responder, para nunca entregar o mesmo comando a
+  // duas instalações da extensão.
+  var ordem=extIdAtivo?[extIdAtivo].concat(EXT_IDS.filter(function(id){return id!==extIdAtivo;})):EXT_IDS.slice();
+  function tenta(i){
+    if(i>=ordem.length) return Promise.resolve(null);
+    return extSendTo(ordem[i],msg).then(function(resp){
+      if(resp){ extIdAtivo=ordem[i]; EXT_ID=ordem[i]; return resp; }
+      return tenta(i+1);
+    });
+  }
+  return tenta(0);
 }
 function pingExtension(){
   if(role!=="host") return Promise.resolve(false);

@@ -105,7 +105,13 @@ function mapEvent(ev, viewport, pressed) {
       ];
     }
     case "wheel":
-      return [{ method: "Input.dispatchMouseEvent", params: mouseParams("mouseWheel", ev, viewport, pressed) }];
+      /* Posiciona o cursor na aba antes de rolar: sem o mouseMoved, o
+         mouseWheel sozinho nem sempre atualiza o elemento sob o cursor
+         no Edge/Chrome e a página não corre (relato 1.0.1). */
+      return [
+        { method: "Input.dispatchMouseEvent", params: mouseParams("mouseMoved", ev, viewport, pressed) },
+        { method: "Input.dispatchMouseEvent", params: mouseParams("mouseWheel", ev, viewport, pressed) }
+      ];
     case "key":
       return keyCommands(ev.key);
     case "text":
@@ -323,6 +329,29 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
             return;
           }
         }
+      } else if (ev && ev.type === "wheel") {
+        /* Trackpad gera dezenas de wheel pequenos: soma os deltas no
+           wheel pendente em vez de enfileirar todos atrás da latência
+           do CDP (a rolagem chegava picada/atrasada ou parecia morta). */
+        for (var j = 0; j < injectQueue.length; j++) {
+          if (injectQueue[j].ev.type === "wheel") {
+            var pend = injectQueue[j].ev;
+            pend.deltaX = (Number(pend.deltaX) || 0) + (Number(ev.deltaX) || 0);
+            pend.deltaY = (Number(pend.deltaY) || 0) + (Number(ev.deltaY) || 0);
+            pend.x = ev.x; pend.y = ev.y; pend.sx = ev.sx; pend.sy = ev.sy;
+            pend.mapped = ev.mapped; pend.modifiers = ev.modifiers;
+            resolve({ ok: true, coalesced: true });
+            pumpInject();
+            return;
+          }
+        }
+        injectQueue = injectQueue.filter(function (item) {
+          if (item.ev.type === "move") { item.resolve({ ok: true, superseded: true }); return false; }
+          return true;
+        });
+        injectQueue.push({ ev: ev, resolve: resolve });
+        pumpInject();
+        return;
       } else {
         injectQueue = injectQueue.filter(function (item) {
           if (item.ev.type === "move") { item.resolve({ ok: true, superseded: true }); return false; }
@@ -346,9 +375,9 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
   }
   function runInject(ev) {
     if (!state.controlling || state.tabId == null) return Promise.resolve({ ok: false, error: "sem_controle_ativo" });
-    var needVp = !state.viewport || (ev.type !== "move" && Date.now() - state.viewportAt > 500) ||
+    var needVp = !state.viewport || (ev.type !== "move" && ev.type !== "wheel" && Date.now() - state.viewportAt > 500) ||
       (ev.type === "move" && Date.now() - state.viewportAt > 2000);
-    var needGeom = state.capture && typeof ev.sx === "number" &&
+    var needGeom = !ev.mapped && state.capture && typeof ev.sx === "number" &&
       (!state.geom || (ev.type !== "move" && Date.now() - state.geomAt > 1000));
     var prep = Promise.resolve();
     if (needVp) prep = prep.then(refreshViewport);

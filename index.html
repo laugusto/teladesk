@@ -1987,6 +1987,7 @@
         showError(els.joinError, msg);
         els.btnJoin.disabled = false;
         els.btnJoin.innerHTML = "Entrar na sessão";
+        stopLocalTracks();
         teardownPeerOnly();
         els.session.classList.remove("show");
         els.home.classList.remove("hide");
@@ -2032,8 +2033,14 @@
       els.btnEnd.addEventListener("click", function(){ endSession(true); });
 
       function stopLocalTracks(){
-        [state.screenStream, state.micStream].forEach(function(s){
-          if (s) s.getTracks().forEach(function(t){ try { t.stop(); } catch(e){} });
+        /* Todas as tracks locais, deduplicadas (outStream reaproveita as
+           tracks da captura/microfone): parar todas apaga o indicador
+           de compartilhamento/gravação do macOS e do navegador. */
+        var seen = [];
+        [state.screenStream, state.micStream, state.outStream].forEach(function(s){
+          if (s) s.getTracks().forEach(function(t){
+            if (seen.indexOf(t) < 0){ seen.push(t); try { t.enabled = false; t.stop(); } catch(e){} }
+          });
         });
         state.screenStream = null; state.micStream = null; state.outStream = null;
       }
@@ -2156,17 +2163,23 @@
         });
       }
 
-      window.addEventListener("beforeunload", function(){
+      function unloadTeardown(){
         if (state.role && !state.ended){
           for (var k in state.dataConns){
             var c = state.dataConns[k];
             if (c && c.open){ try { c.send({ type: "bye", name: state.myName, role: state.role }); } catch(e){} }
           }
-          try { if (typeof window.__tdGuideCleanup === "function") window.__tdGuideCleanup(); } catch(e){}
         }
+        /* Mesmo sem papel/sessão ativa: manda a extensão desanexar e para
+           as tracks. Se a mensagem não sair no fechamento da aba, a
+           extensão desanexa sozinha ao fechar a aba do anfitrião ou ao
+           vencer o keepalive. */
+        try { if (typeof window.__tdGuideCleanup === "function") window.__tdGuideCleanup(); } catch(e){}
         teardownPeerOnly();
         stopLocalTracks();
-      });
+      }
+      window.addEventListener("beforeunload", unloadTeardown);
+      window.addEventListener("pagehide", unloadTeardown);
     })();
     </script>
   <!-- TelaDesk 100% web: ponteiro remoto + guiar com ponteiro (com aprovação) + recuperação de senha.
@@ -2336,6 +2349,26 @@ function extSend(msg){
   }
   return tenta(0);
 }
+/* Encerramento da extensão sem depender do estado da guia: manda
+   td-ext-stop para TODOS os IDs conhecidos (manual e loja), porque as
+   duas instalações podem coexistir e o estado local pode já ter sido
+   resetado. Stop em extensão inativa é inofensivo. */
+var extKeepaliveTimer=null;
+function extStopAll(){
+  stopExtKeepalive();
+  extSession="";
+  EXT_IDS.forEach(function(id){ extSendTo(id,{type:"td-ext-stop"}); });
+}
+function startExtKeepalive(){
+  stopExtKeepalive();
+  extKeepaliveTimer=setInterval(function(){
+    if(guideState==="hosting-ext"&&extSession)
+      extSend({type:"td-ext-keepalive",session:extSession});
+  },5000);
+}
+function stopExtKeepalive(){
+  if(extKeepaliveTimer){ clearInterval(extKeepaliveTimer); extKeepaliveTimer=null; }
+}
 function pingExtension(){
   if(role!=="host") return Promise.resolve(false);
   return extSend({type:"td-ext-ping"}).then(function(r){
@@ -2426,10 +2459,16 @@ function ensureUI(){
   $("td-allow").addEventListener("click",function(){
     if(bannerMode==="extension"&&extOk){
       extSession="td-"+Date.now()+"-"+Math.floor(Math.random()*1e9);
+      var startSession=extSession;
       var capInfo=(typeof window.__tdCaptureInfo==="function"?window.__tdCaptureInfo():null);
-      extSend({type:"td-ext-start",session:extSession,capture:capInfo}).then(function(r){
+      extSend({type:"td-ext-start",session:startSession,capture:capInfo}).then(function(r){
+        if(extSession!==startSession){
+          /* Sessão/guia encerrou enquanto a extensão ativava: desanexa
+             já, sem entrar em hosting-ext zumbi. */
+          extStopAll(); return;
+        }
         if(r&&r.ok){
-          hideBanner(); guideState="hosting-ext"; lastAckOk=null;
+          hideBanner(); guideState="hosting-ext"; lastAckOk=null; startExtKeepalive();
           extVersion=r.version||"";
           extGeom=(r.geom&&!r.geom.fallback)?r.geom:computeHostGeom(capInfo);
           extDiag=(extGeom&&extGeom.diag)||capInfo;
@@ -2618,7 +2657,7 @@ function updateBar(){
 function hideBanner(){ var b=$("td-guide-banner"); if(b) b.style.display="none"; }
 function endGuide(notify){
   var was=guideState; guideState="idle"; hideBanner(); pressedLocal=""; extGeom=null; flushPending(); updateBar();
-  if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+  if(role==="host"||was==="hosting-ext"||extSession) extStopAll();
   if(notify&&was!=="idle") broadcast({type:"td-guide-ended",name:myName});
 }
 function handleData(data){
@@ -2664,7 +2703,7 @@ function handleData(data){
   }
   else if(type==="td-guide-ended"){
     var was=guideState; guideState="idle"; hideBanner(); extGeom=null; pressedLocal="";
-    if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+    if(role==="host"||was==="hosting-ext"||extSession) extStopAll();
     if(was!=="idle") notice("Guia com ponteiro encerrada.");
     updateBar();
   }
@@ -2710,7 +2749,9 @@ function handleData(data){
 function cleanupGuide(){
   var was=guideState;
   guideState="idle"; hideBanner(); hidePointers(); pressedLocal=""; extGeom=null; flushPending();
-  if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+  /* Incondicional para o anfitrião: estado resetado não pode deixar a
+     faixa de depuração/selo ON ligados depois do fim da sessão. */
+  if(role==="host"||was==="hosting-ext"||extSession) extStopAll();
   conns.clear(); remoteExtOk=false;
   var bar=$("td-guide-bar"); if(bar) bar.style.display="none";
   var stg=stage(); if(stg) stg.classList.remove("td-cursor-none");
@@ -2725,7 +2766,7 @@ function registerConn(conn){
     conns.delete(conn);
     if(!conns.size){
       var was=guideState; guideState="idle"; hideBanner(); hidePointers(); extGeom=null; pressedLocal="";
-      if(was==="hosting-ext") extSend({type:"td-ext-stop"});
+      if(role==="host"||was==="hosting-ext"||extSession) extStopAll();
     }
     updateBar();
   });
@@ -2739,6 +2780,7 @@ function patchPeer(){
     var peer=(id&&typeof id==="object")?new OrigPeer(id):new OrigPeer(id,opts);
     /* Papel sempre atualizado a cada Peer criado (trocar de papel na mesma
        página não pode manter o papel anterior). */
+    if(guideState==="hosting-ext"||extSession) extStopAll();
     role=(typeof id==="string"&&id.indexOf("teladesk-muse-v1-")===0)?"host":"viewer";
     guideState="idle"; hideBanner(); remoteExtOk=false; updateBar(); if(role==="host") pingExtension();
     var origConnect=peer.connect.bind(peer);

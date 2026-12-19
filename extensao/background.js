@@ -14,7 +14,7 @@
  * depuração na aba, e o ícone da extensão fica com selo ON. */
 
 var ALLOWED_ORIGIN = "https://laugusto.github.io";
-var state = { controlling: false, tabId: null, session: "", viewport: null, viewportAt: 0, pressed: "" };
+var state = { controlling: false, tabId: null, session: "", viewport: null, viewportAt: 0, pressed: "", capture: null, geom: null, geomAt: 0 };
 
 /* ---------- mapeamento puro (testável sem Chrome) ---------- */
 function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
@@ -26,7 +26,7 @@ var BUTTONS = { left: 1, right: 2, middle: 4 };
 function mouseParams(type, ev, viewport, pressed) {
   var p = toViewport(ev, viewport);
   var button = ev.button || "left";
-  var params = { type: type, x: p.x, y: p.y, modifiers: 0 };
+  var params = { type: type, x: p.x, y: p.y, modifiers: Number(ev.modifiers) || 0 };
   if (type === "mouseMoved") params.buttons = pressed ? (BUTTONS[pressed] || 0) : 0;
   if (type === "mousePressed" || type === "mouseReleased") {
     params.button = button;
@@ -34,8 +34,9 @@ function mouseParams(type, ev, viewport, pressed) {
     params.clickCount = ev.double ? 2 : 1;
   }
   if (type === "mouseWheel") {
-    params.deltaX = Number(ev.deltaX) || 0;
-    params.deltaY = Number(ev.deltaY) || 0;
+    var unit = ev.deltaMode === 1 ? 33 : (ev.deltaMode === 2 ? 800 : 1);
+    params.deltaX = (Number(ev.deltaX) || 0) * unit;
+    params.deltaY = (Number(ev.deltaY) || 0) * unit;
   }
   return params;
 }
@@ -71,6 +72,8 @@ function keyCommands(key) {
   var down = Object.assign({ type: "keyDown" }, base);
   /* Texto só para caractere simples sem Ctrl/Meta (senão viraria digitação). */
   if (k.length === 1 && !(combo.modifiers & 2) && !(combo.modifiers & 4)) down.text = k;
+  if (k === "Enter") { down.text = "\r"; down.unmodifiedText = "\r"; }
+  if (k === "Tab") { down.text = "\t"; down.unmodifiedText = "\t"; }
   var up = Object.assign({ type: "keyUp" }, base);
   return [
     { method: "Input.dispatchKeyEvent", params: down },
@@ -111,8 +114,52 @@ function mapEvent(ev, viewport, pressed) {
       return [];
   }
 }
+/* Retângulo do viewport da aba dentro da imagem compartilhada
+   (normalizado 0..1). Captura da própria aba = imagem inteira.
+   Janela: desconta moldura/barra do navegador. Tela inteira: usa a
+   posição da janela na tela (screenX/screenY em px CSS). */
+function computeGeom(tabGeom, capture) {
+  if (!tabGeom || !capture || capture.displaySurface === "browser" || !capture.displaySurface) {
+    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 } };
+  }
+  var iw = tabGeom.innerWidth, ih = tabGeom.innerHeight;
+  var ow = tabGeom.outerWidth, oh = tabGeom.outerHeight;
+  if (!iw || !ih || !ow || !oh || ow < iw || oh < ih) {
+    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
+  }
+  var side = Math.max(0, (ow - iw) / 2);
+  var topChrome = Math.max(0, oh - ih - side);
+  var rect;
+  if (capture.displaySurface === "window") {
+    rect = { left: side / ow, top: topChrome / oh, width: iw / ow, height: ih / oh };
+  } else if (capture.screenWidth && capture.screenHeight) {
+    rect = {
+      left: ((tabGeom.screenX || 0) + side) / capture.screenWidth,
+      top: ((tabGeom.screenY || 0) + topChrome) / capture.screenHeight,
+      width: iw / capture.screenWidth,
+      height: ih / capture.screenHeight
+    };
+  } else {
+    return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
+  }
+  var ok = rect.width > 0.05 && rect.height > 0.05 && rect.width <= 1.02 && rect.height <= 1.02 &&
+    rect.left > -0.05 && rect.top > -0.05 && rect.left + rect.width < 1.08 && rect.top + rect.height < 1.08;
+  if (!ok) return { direct: true, rect: { left: 0, top: 0, width: 1, height: 1 }, fallback: true };
+  rect.left = Math.max(0, Math.min(1, rect.left));
+  rect.top = Math.max(0, Math.min(1, rect.top));
+  return { direct: false, rect: rect };
+}
+function captureToViewport(ev, geom) {
+  if (!geom || geom.direct || !geom.rect || typeof ev.sx !== "number" || typeof ev.sy !== "number") return ev;
+  var r = geom.rect;
+  if (!r.width || !r.height) return ev;
+  return Object.assign({}, ev, {
+    x: clamp01((ev.sx - r.left) / r.width),
+    y: clamp01((ev.sy - r.top) / r.height)
+  });
+}
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { mapEvent: mapEvent, parseKeyCombo: parseKeyCombo, toViewport: toViewport };
+  module.exports = { mapEvent: mapEvent, parseKeyCombo: parseKeyCombo, toViewport: toViewport, computeGeom: computeGeom, captureToViewport: captureToViewport };
 }
 
 /* ---------- cola com o Chrome (só roda na extensão) ---------- */
@@ -138,7 +185,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
   }
   function clearState() {
     state.controlling = false; state.tabId = null; state.session = "";
-    state.viewport = null; state.pressed = ""; setBadge(); saveState();
+    state.viewport = null; state.pressed = ""; state.capture = null; state.geom = null; setBadge(); saveState();
   }
   function detach() {
     var tabId = state.tabId;
@@ -157,6 +204,20 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
         }
       }).catch(function () {});
   }
+  function refreshGeom() {
+    if (state.tabId == null) return Promise.resolve();
+    return chrome.debugger.sendCommand({ tabId: state.tabId }, "Runtime.evaluate", {
+      expression: "({innerWidth:innerWidth,innerHeight:innerHeight,outerWidth:outerWidth,outerHeight:outerHeight,screenX:screenX,screenY:screenY,devicePixelRatio:devicePixelRatio})",
+      returnByValue: true
+    }).then(function (r) {
+      var g = r && r.result && r.result.value;
+      if (g && g.innerWidth) {
+        state.geom = computeGeom(g, state.capture);
+        state.geomAt = Date.now();
+        if (!state.viewport) state.viewport = { width: g.innerWidth, height: g.innerHeight };
+      }
+    }).catch(function () {});
+  }
   function pickTab() {
     /* Aba ativa da janela atual; se ela for a própria página do TelaDesk,
        a aba web mais recente da mesma janela (a que o cliente quer mostrar). */
@@ -170,41 +231,92 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       return others[0] || active || null;
     });
   }
-  function start(session) {
+  function start(session, capture) {
     return detach().then(pickTab).then(function (tab) {
       if (!tab) throw new Error("nenhuma_aba_web");
-      return chrome.debugger.attach({ tabId: tab.id }, "1.3").then(function () {
+      /* Ativa a aba controlada e traz a janela para frente: aba em
+         segundo plano ignora parte dos eventos (foco, rolagem, texto). */
+      var activate = Promise.resolve();
+      try {
+        activate = chrome.tabs.update(tab.id, { active: true })
+          .then(function () { return chrome.windows.update(tab.windowId, { focused: true }); })
+          .catch(function () {});
+      } catch (e) {}
+      return activate.then(function () {
+        return chrome.debugger.attach({ tabId: tab.id }, "1.3");
+      }).then(function () {
         state.controlling = true; state.tabId = tab.id; state.session = session || "";
-        state.pressed = ""; setBadge(); saveState();
-        return refreshViewport().then(function () {
-          var host = "";
-          try { host = new URL(tab.url).hostname; } catch (e) {}
-          return { ok: true, tabId: tab.id, tabTitle: tab.title || "", tabHost: host };
-        });
+        state.capture = capture || null; state.pressed = ""; setBadge(); saveState();
+        return chrome.debugger.sendCommand({ tabId: tab.id }, "Emulation.setFocusEmulationEnabled", { enabled: true })
+          .catch(function () {})
+          .then(refreshViewport).then(refreshGeom).then(function () {
+            var host = "";
+            try { host = new URL(tab.url).hostname; } catch (e) {}
+            return { ok: true, tabId: tab.id, tabTitle: tab.title || "", tabHost: host, geom: state.geom };
+          });
       });
     });
   }
-  var queue = Promise.resolve();
+  /* Fila com coalescência de moves: sem isso, moves a 30fps
+     enfileiram atrás da latência do CDP e o clique chega segundos
+     depois, no lugar errado. Move pendente é substituído pelo mais
+     novo; down/up/wheel/tecla descartam moves pendentes. */
+  var injectQueue = [], injectRunning = false;
   function inject(ev) {
-    queue = queue.then(function () {
-      if (!state.controlling || state.tabId == null) return { ok: false, error: "sem_controle_ativo" };
-      var needVp = !state.viewport || (ev.type !== "move" && Date.now() - state.viewportAt > 3000);
-      var prep = needVp ? refreshViewport() : Promise.resolve();
-      return prep.then(function () {
-        var cmds = mapEvent(ev, state.viewport, state.pressed);
-        if (!cmds.length) return { ok: false, error: "evento_invalido" };
-        var seq = Promise.resolve();
-        cmds.forEach(function (c) {
-          seq = seq.then(function () { return chrome.debugger.sendCommand({ tabId: state.tabId }, c.method, c.params); });
+    return new Promise(function (resolve) {
+      if (ev && ev.type === "move") {
+        for (var i = 0; i < injectQueue.length; i++) {
+          if (injectQueue[i].ev.type === "move") {
+            injectQueue[i].resolve({ ok: true, superseded: true });
+            injectQueue[i] = { ev: ev, resolve: resolve };
+            pumpInject();
+            return;
+          }
+        }
+      } else {
+        injectQueue = injectQueue.filter(function (item) {
+          if (item.ev.type === "move") { item.resolve({ ok: true, superseded: true }); return false; }
+          return true;
         });
-        return seq.then(function () {
-          if (ev.type === "down") state.pressed = ev.button || "left";
-          if (ev.type === "up") state.pressed = "";
-          return { ok: true };
-        });
+      }
+      injectQueue.push({ ev: ev, resolve: resolve });
+      pumpInject();
+    });
+  }
+  function pumpInject() {
+    if (injectRunning) return;
+    var item = injectQueue.shift();
+    if (!item) return;
+    injectRunning = true;
+    runInject(item.ev).then(function (r) {
+      injectRunning = false;
+      item.resolve(r);
+      pumpInject();
+    });
+  }
+  function runInject(ev) {
+    if (!state.controlling || state.tabId == null) return Promise.resolve({ ok: false, error: "sem_controle_ativo" });
+    var needVp = !state.viewport || (ev.type !== "move" && Date.now() - state.viewportAt > 500) ||
+      (ev.type === "move" && Date.now() - state.viewportAt > 2000);
+    var needGeom = state.capture && typeof ev.sx === "number" &&
+      (!state.geom || (ev.type !== "move" && Date.now() - state.geomAt > 1000));
+    var prep = Promise.resolve();
+    if (needVp) prep = prep.then(refreshViewport);
+    if (needGeom) prep = prep.then(refreshGeom);
+    return prep.then(function () {
+      var mapped = captureToViewport(ev, state.geom);
+      var cmds = mapEvent(mapped, state.viewport, state.pressed);
+      if (!cmds.length) return { ok: false, error: "evento_invalido" };
+      var seq = Promise.resolve();
+      cmds.forEach(function (c) {
+        seq = seq.then(function () { return chrome.debugger.sendCommand({ tabId: state.tabId }, c.method, c.params); });
+      });
+      return seq.then(function () {
+        if (ev.type === "down") state.pressed = ev.button || "left";
+        if (ev.type === "up") state.pressed = "";
+        return { ok: true };
       });
     }).catch(function (e) { return { ok: false, error: String(e && e.message || e) }; });
-    return queue;
   }
   function senderOk(sender) {
     return !!sender && typeof sender.url === "string" && sender.url.indexOf(ALLOWED_ORIGIN + "/") === 0;
@@ -215,7 +327,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.debugger) {
       if (msg.type === "td-ext-ping") {
         sendResponse({ ok: true, app: "teladesk-extensao", version: chrome.runtime.getManifest().version, controlling: state.controlling });
       } else if (msg.type === "td-ext-start") {
-        start(String(msg.session || "")).then(sendResponse)
+        start(String(msg.session || ""), msg.capture || null).then(sendResponse)
           .catch(function (e) { sendResponse({ ok: false, error: String(e && e.message || e) }); });
       } else if (msg.type === "td-ext-input") {
         if (!state.controlling || String(msg.session || "") !== state.session) {

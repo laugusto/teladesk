@@ -32,3 +32,10 @@
 - [ ] Copiar o link público da extensão na Chrome Web Store e o ID da extensão (o ID muda ao publicar na loja e é diferente do ID do Edge).
 - [ ] Avisar a Muse com link + ID para atualizar o site/artefato: botão "Instalar extensão" no Chrome apontando para a loja, clicar e instalar sem baixar zip.
 - [ ] Testar em Chrome limpo: instalar pela loja, compartilhar tela, solicitar controle, aprovar e clicar/digitar na aba.
+
+## Publicada (21/12/2026)
+- Status no painel do desenvolvedor, captura do Leandro: **Publicada - público**.
+- ID da extensão no Chrome: `pppbjaildaoidakbbahnlebopabgbmhn`
+- Link público oficial, verificado em 21/12/2026: https://chromewebstore.google.com/detail/pppbjaildaoidakbbahnlebopabgbmhn (versão 1.0.0 na loja)
+- Site e espaço atualizados em 21/12/2026: `CHROME_WEBSTORE_URL` preenchida, botão "Instalar extensão" por navegador (Chrome -> Chrome Web Store, Edge -> Edge Add-ons), detecção reconhecendo também o ID do Chrome além de manual e Edge, zip manual como alternativa.
+- Pendente do Leandro: enviar a atualização **1.0.5** como atualização no painel do Chrome e no Partner Center do Edge. As lojas entregam a 1.0.0 até lá.
